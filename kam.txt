@@ -1,0 +1,4390 @@
+if (not game:IsLoaded()) then 
+	game.Loaded:Wait()
+	task.wait(2.5)
+end
+
+if getgenv().KamaikScriptLoaded then
+    return
+end
+getgenv().KamaikScriptLoaded = true
+
+local HttpService = game:GetService("HttpService")
+local AUTO_EXEC_QUEUED = false
+
+local function setupAutoExec()
+    if AUTO_EXEC_QUEUED then
+        return
+    end
+    AUTO_EXEC_QUEUED = true
+    
+    local configActual = getgenv().AutofarmSettings
+    local keyActual = script_key or getgenv().script_key or ""
+    
+    local configString = string.format([=[
+{
+    ["Config"] = {
+        ["Fps"] = %d,
+        ["MaxPlayers"] = %d,
+        ["PrioritizeShooting"] = %s
+    },
+    ["CashInterval"] = {
+        ["CollectTimer"] = %s,
+        ["BreakATM"] = %s,
+        ["PickupInterval"] = %s,
+        ["BeforePicking"] = %s
+    },
+    ["Webhook"] = {
+        ["URL"] = "%s",
+        ["Interval"] = %d
+    },
+    ["Serverhop"] = {
+        ["Toggle"] = %s,
+        ["Type"] = %d,
+        ["Knocks"] = %d,
+        ["Time"] = %d,
+        ["Blacklisted_IDs"] = {}
+    },
+    ["VaultFarm"] = {
+        ["System"] = "%s",
+        ["ForcedVault"] = %s
+    }
+}
+]=],
+        configActual.Config.Fps or 15,
+        configActual.Config.MaxPlayers or 0,
+        tostring(configActual.Config.PrioritizeShooting or false),
+        tostring(configActual.CashInterval.CollectTimer or 2),
+        tostring(configActual.CashInterval.BreakATM or 0),
+        tostring(configActual.CashInterval.PickupInterval or 0.4),
+        tostring(configActual.CashInterval.BeforePicking or 0.5),
+        configActual.Webhook.URL or "",
+        configActual.Webhook.Interval or 60,
+        tostring(configActual.Serverhop.Toggle or true),
+        configActual.Serverhop.Type or 1,
+        configActual.Serverhop.Knocks or 0,
+        configActual.Serverhop.Time or 0,
+        configActual.VaultFarm.System or "On",
+        tostring(configActual.VaultFarm.ForcedVault or true)
+    )
+    
+    local autoExecScript = [=[
+script_key = ']=] .. keyActual .. [=['
+getgenv().AutofarmSettings = ]=] .. configString .. [=[
+
+loadstring(game:HttpGet("https://kamaik-autofarm.uk/loader.lua"))()
+]=]
+    
+    local queueFunc = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+    if queueFunc then
+        queueFunc(autoExecScript)
+        print("works")
+    end
+end
+
+pcall(setupAutoExec)
+
+local executor =
+    (getexecutor and getexecutor()) or
+    (identifyexecutor and identifyexecutor()) or
+    "Desconocido"
+
+if executor == "Xeno" then
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local VirtualUser = game:GetService("VirtualUser")
+    local VirtualInputManager = game:GetService("VirtualInputManager")
+
+    local fired = false
+
+    Players.LocalPlayer.CharacterAdded:Connect(function()
+        fired = false
+    end)
+
+    getgenv().fireclickdetector = function(object, distance, event)
+        if not fired then
+            fired = true
+            VirtualInputManager:SendKeyEvent(true, 101, false, peeky)
+        end
+
+        local character = Players.LocalPlayer.Character
+        if character and character:FindFirstChildOfClass("Tool") then
+            character.Humanoid:UnequipTools()
+        end
+
+        local click_detector = object:FindFirstChild("ClickDetector") or object
+        local old_parent = click_detector.Parent
+
+        local stub_part = Instance.new("Part")
+        stub_part.Transparency = 1
+        stub_part.Size = Vector3.new(30, 30, 30)
+        stub_part.Anchored = true
+        stub_part.CanCollide = false
+        stub_part.Parent = workspace
+
+        click_detector.Parent = stub_part
+        click_detector.MaxActivationDistance = math.huge
+
+        local connection
+        connection = RunService.Heartbeat:Connect(function()
+            local cam = workspace.CurrentCamera
+            stub_part.CFrame =
+                cam.CFrame
+                * CFrame.new(0, 0, -20)
+                * CFrame.new(cam.CFrame.LookVector)
+
+            VirtualUser:ClickButton1(Vector2.new(20, 20), cam.CFrame)
+        end)
+
+        click_detector.MouseClick:Once(function()
+            connection:Disconnect()
+            click_detector.Parent = old_parent
+            stub_part:Destroy()
+        end)
+
+        task.delay(3, function()
+            if connection then
+                connection:Disconnect()
+            end
+            click_detector.Parent = old_parent
+            stub_part:Destroy()
+        end)
+    end
+end
+
+-- antiAFK
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+for _, v in ipairs(getconnections(LocalPlayer.Idled)) do
+    v:Disable()
+end
+
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local RS = game:GetService("ReplicatedStorage")
+local botIDs = {}
+
+--  VARIABLES ANTI-CICLO (DEBEN ESTAR AL INICIO)
+local LAST_HOP_TIME = 0
+local HOP_COUNT = 0
+local SCRIPT_START_TIME = tick()
+local ESTABLECIDO_SEGUNDOS = 30
+local breakATMTime = getgenv().AutofarmSettings["CashInterval"]["BreakATM"] or 1
+local BeforePickingg = getgenv().AutofarmSettings["CashInterval"]["BeforePicking"] or 0.5
+local waitTime = getgenv().AutofarmSettings["CashInterval"]["CollectTimer"] or 2
+local MAX_PLAYERS_CONFIG = getgenv().AutofarmSettings.Config.MaxPlayers or 0
+local clickInterval = (getgenv().AutofarmSettings["CashInterval"]["CollectTimer"] or 2) / 10
+local pickupInterval = getgenv().AutofarmSettings["CashInterval"]["PickupInterval"] or 0
+
+--  POSICIONES DE CÁMARA CALIBRADAS PARA XENO (CFrame completo con rotación)
+local XENO_CAM_POSITIONS = {
+    ["LMG"] = CFrame.new(-620.8153, 30.0514, -321.0182, -0.9999, -0.0092, 0.0134, 0.0000, 0.8252, 0.5648, -0.0162, 0.5648, -0.8251),
+    ["LMG_AMMO"] = CFrame.new(-615.7817, 31.9449, -330.0922, -0.9999, -0.0092, 0.0134, 0.0000, 0.8252, 0.5648, -0.0162, 0.5648, -0.8251),
+    ["AUG"] = CFrame.new(-279.3803, 49.7234, -242.8080, -0.9989, 0.0087, -0.0450, -0.0000, 0.9816, 0.1908, 0.0459, 0.1906, -0.9806),
+    ["AUG_AMMO"] = CFrame.new(-279.3803, 49.7234, -242.8080, -0.9989, 0.0087, -0.0450, -0.0000, 0.9816, 0.1908, 0.0459, 0.1906, -0.9806),
+    ["GRENADE"] = CFrame.new(109.3448, -13.0117, -292.4666, -0.9998, -0.0116, 0.0173, -0.0000, 0.8321, 0.5546, -0.0208, 0.5545, -0.8319),
+    ["VAULT_PICKUP"] = CFrame.new(-675.3058, -17.2576, -286.3848, -0.9998, -0.0116, 0.0173, -0.0000, 0.8321, 0.5546, -0.0208, 0.5545, -0.8319),
+}
+
+local ES_XENO = (getexecutor and getexecutor() == "Xeno") or (identifyexecutor and identifyexecutor() == "Xeno")
+
+--  FUNCIÓN HELPER PARA FORZAR CÁMARA EN XENO (con thread continuo)
+local function forzarCamaraXeno(camKey, duracion)
+    if not ES_XENO or not XENO_CAM_POSITIONS[camKey] then return nil end
+    
+    local activo = true
+    local thread = task.spawn(function()
+        local startTime = tick()
+        while activo and (not duracion or (tick() - startTime) < duracion) do
+            workspace.CurrentCamera.CFrame = XENO_CAM_POSITIONS[camKey]
+            task.wait()
+        end
+    end)
+    
+    return function()
+        activo = false
+    end
+end
+
+-- Variables del sistema LMG
+local armasNecesarias = {
+    ["[LMG]"] = true,
+    ["[AUG]"] = true  
+}
+
+-- Sistema de 2 fases
+local cajerosRotos = {}
+local FASE_ROMPIENDO = true
+
+-- 
+local VAULT_ROBANDO = false
+local VAULT_COOLDOWN = false
+local COMPRANDO_ARMAS = true
+local BloquedKO = false
+local VAULT_ULTIMO_TIEMPO = 0
+local VAULT_COOLDOWN_SEGUNDOS = 600 -- 10 minutos
+local VAULT_SYSTEM_ENABLED = (getgenv().AutofarmSettings.VaultFarm.System == "On")
+
+math.randomseed(tick() * 1000 + player.UserId * 100 + os.time() + math.random(1, 999999))
+-- Calentar el generador
+for i = 1, 10 do math.random() end
+
+if not VAULT_SYSTEM_ENABLED then
+    getgenv().AutofarmSettings.VaultFarm.ForcedVault = false
+end
+
+local mainEvent = RS:WaitForChild("MainEvent", 10)
+
+local codesList = {
+    "ADMINABUSE",
+    "HALLOWEEN25",
+    "OCTOBER25",
+    "HAPPYHOLIDAYS25",
+    "XMAS2025",
+    "XMASEVE25"
+}
+    
+task.spawn(function()
+    for _, currentCode in ipairs(codesList) do
+        local argsTable = {
+            "EnterPromoCode",
+            currentCode
+        }
+        mainEvent:FireServer(unpack(argsTable))
+        task.wait(10) -- espera 10 segundos sin frenar los demás scripts
+    end
+end)
+
+-- Variables del sistema Anti-Jail
+local antiJailRunning = false
+local jailProcessActive = false
+local keyItemName = "[Key]"
+local armaActual = nil  -- AGREGAR: rastreará qué arma estamos usando
+local AUG_GASTADA = false  -- AGREGAR: marca si ya usamos toda la munición del AUG
+
+local PRIORITIZE_SHOOTING = getgenv().AutofarmSettings.Config.PrioritizeShooting
+
+local cajerosEspeciales = {
+    Vector3.new(-623.9984741210938, 24.90001678466797, -285.0622253417969),
+    Vector3.new(-950.89892578125, 24.900001525878906, -162.76400756835938),
+    Vector3.new(-871.3983764648438, 24.500015258789062, -90.90840911865234),
+    Vector3.new(-937.2838745117188, 23.80324935913086, -664.3499145507812),
+    Vector3.new(576.7017822265625, 53.366783142089844, -471.41058349609375),
+    Vector3.new(-474.1751708984375, 25.000017166137695, -284.087646484375),
+}
+
+local function esCajeroEspecialFunc(cajeroPos)
+    for _, pos in ipairs(cajerosEspeciales) do
+        if (cajeroPos - pos).Magnitude < 1 then
+            return true
+        end
+    end
+    return false
+end
+
+local isAutoShooting = false
+local currentTarget = nil
+
+local isAutoShooting = false
+local currentTarget = nil
+
+for i, v in pairs(workspace:GetDescendants()) do
+    if v:IsA("Seat") then
+        v:Destroy()
+    end
+end
+
+
+-- Invalida la flag para que no se re-use
+getgenv().PayloadAccess = nil
+
+-- src/UIS/etc/function.lua --
+
+local function addCorner(uiObject, scale, offset)
+    local c = Instance.new("UICorner", uiObject)
+    c.CornerRadius = UDim.new(scale or 12, offset or 12)
+end
+
+local function formatWithCommas(number)
+    return tostring(number):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+end
+
+local function urlEncode(str)
+    if not str then return "" end
+    str = tostring(str)
+    str = string.gsub(str, "([^%w%-%.%_%~])",
+        function(c) return string.format("%%%02X", string.byte(c)) end)
+    return str
+end    
+-- src/UIS/etc/variables.lua --
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.Parent = game.Players.LocalPlayer:WaitForChild("PlayerGui")
+
+local MainFrame = Instance.new("Frame")
+local MarcoGris = Instance.new("Frame")
+local Principal = Instance.new("Frame") -- Contenedor principal
+local Nombre = Instance.new("TextLabel") -- Nombre del cliente
+local TimeDHC = Instance.new("TextLabel") -- Tiempo farmeando
+local MarcoGris2 = Instance.new("Frame")
+local Principal2 = Instance.new("Frame") -- Contenedor dinero
+local OldMoney = Instance.new("TextLabel")
+local FarmingDHC = Instance.new("TextLabel")
+local NewMoney = Instance.new("TextLabel")
+
+local OldMoneyReal = Instance.new("TextLabel")
+local FarmingReal = Instance.new("TextLabel")
+local NewMoneyReal = Instance.new("TextLabel")
+local Status = Instance.new("TextLabel")
+
+-- 📌 Configuraciones personalizadas por cajero (identificados por posición)
+local cajeroConfigs = {
+    -- Formato: [Vector3.new(x,y,z)] = {offsetY = valor, offsetZ = valor}
+    [Vector3.new(-474.3752136230469, 24.99999237060547, -292.2875671386719)] = { -- cajero de banco ID 1
+        offsetX = 5.5,
+        offsetY = -0.5,
+        offsetZ = 0,
+        angulo = 100
+    },
+    [Vector3.new(-474.1751708984375, 25.000017166137695, -284.087646484375)] = { -- cajero de banco ID 2
+        offsetX = 5.5,
+        offsetY = -0.5,
+        offsetZ = 0,
+        angulo = 100
+    },
+    [Vector3.new(-474.1751708984375, 25.000017166137695, -276.287841796875)] = { -- cajero de banco ID 3
+        offsetX = 5.5,
+        offsetY = -0.5,
+        offsetZ = 0,
+        angulo = 100
+    },
+    [Vector3.new(-248.9751739501953, 23.905187606811523, -410.6875915527344)] = { -- zapateria ID 4
+        offsetX = 5.5,
+        offsetY = 0,
+        offsetZ = 0,
+        angulo = 100
+    },
+    [Vector3.new(-3.8986852169036865, 23.500019073486328, -102.81074523925781)] = { -- barber shop de bomberos ID 5
+        offsetX = 0.5,
+        offsetY = 0.5,
+        offsetZ = -4,
+        angulo = 100
+    },
+    [Vector3.new(584.40185546875, 50.800025939941406, -273.4644775390625)] = { -- Gasolinera de factory ID 6
+        offsetX = 0,
+        offsetY = 3.5,
+        offsetZ = -2,
+        angulo = 0
+    },
+    [Vector3.new(596.3018798828125, 53.366783142089844, -471.41094970703125)] = { -- Tacos de tactical ID 7
+        offsetX = 1,
+        offsetY = 2.5,
+        offsetZ = 3,
+        angulo = 0
+    },
+    [Vector3.new(-450.2978820800781, 24.900001525878906, -330.16424560546875)] = { -- Atm de afuera de banco ID 8
+        offsetX = -0.7,
+        offsetY = 3,
+        offsetZ = -1,
+        angulo = 0
+    },
+    [Vector3.new(95.30172729492188, 24.700010299682617, -519.1631469726562)] = { -- Cajero de hospital ID 9
+        offsetX = -4,
+        offsetY = 2,
+        offsetZ = 0,
+        angulo = 260
+    },
+    [Vector3.new(-403.16265869140625, 24.899999618530273, -591.0032348632812)] = { -- Cajero de armas abajo (el que esta altura de banco) ID 10
+        offsetX = -3,
+        offsetY = 2,
+        offsetZ = -2.5,
+        angulo = 220
+    },
+    [Vector3.new(519.2359008789062, 51.30000305175781, -303.0762023925781)] = { -- Gasolinera cajero Factory, el que esta a lado, no adentro. ID 11
+        offsetX = 0.5, 
+        offsetY = 0,
+        offsetZ = -3,
+        angulo = 200
+    },
+    [Vector3.new(-219.30860900878906, 25.10000228881836, -785.353759765625)] = { -- Cajero de armas abajo ( parque ) ID 12
+        offsetX = 3.5,
+        offsetY = 1.5,
+        offsetZ = 0,
+        angulo = 100
+    },
+    [Vector3.new(576.7017822265625, 53.366783142089844, -471.41058349609375)] = { -- Tacos de tactical ID 13
+        offsetX = 1,
+        offsetY = 2.5,
+        offsetZ = 3,
+        angulo = 0
+    },
+    [Vector3.new(-481.49822998046875, 24.500017166137695, -79.910888671875)] = { -- Cajero en donde se compra armarios para la casa ID 14
+        offsetX = 3.5,
+        offsetY = 2,
+        offsetZ = 1.5,
+        angulo = 50,
+    },
+    [Vector3.new(-623.9984741210938, 24.90001678466797, -285.0622253417969)] = { -- cajero problematico ID 15
+        offsetX = 0,
+        offsetY = 3.5,
+        offsetZ = -2, 
+        angulo = 0
+    },
+    [Vector3.new(-626.9984741210938, 24.90001678466797, -285.0621643066406)] = { -- cajero problematico ID 16
+        offsetX = 0,
+        offsetY = 3.5,
+        offsetZ = -2, 
+        angulo = 0
+    },
+    [Vector3.new(-809.5208740234375, 24.900001525878906, -286.1871643066406)] = { -- Cajero de casino, el que esta al costado de la piscina ID 17
+        offsetX = -1.10,
+        offsetY = 0.5,
+        offsetZ = 2.5,
+        angulo = 10
+    },
+    [Vector3.new(-940.498779296875, 24.900001525878906, -162.76400756835938)] = { -- Cajero de cine, el que esta por casino ID 18
+        offsetX = 1,
+        offsetY = 0,
+        offsetZ = -1.5,
+        angulo = 130
+    },
+    [Vector3.new(-950.89892578125, 24.900001525878906, -162.76400756835938)] = { -- Cajero de cine, el que esta por casino ID 19
+        offsetX = 1,
+        offsetY = 0,
+        offsetZ = -1.5,
+        angulo = 130
+    },
+    [Vector3.new(-862.198486328125, 24.500015258789062, -90.90840911865234)] = { -- Cajero de casino, casino. ID 20
+        offsetX = 0,
+        offsetY = 2,
+        offsetZ = 0.5,
+        angulo = 0,
+    },
+    [Vector3.new(-871.3983764648438, 24.500015258789062, -90.90840911865234)] = { -- Cajero de casino, casino. ID 21
+        offsetX = 0,
+        offsetY = 2,
+        offsetZ = 0.5,
+        angulo = 0,
+    },
+    [Vector3.new(-554.5250854492188, 25.17499351501465, 269.14996337890625)] = { -- Cajero de colegio, el cajero cajero. (ATM) ID 22
+        offsetX = -2,
+        offsetY = 5.5,
+        offsetZ = -1.5,
+        angulo = 0,
+    },  
+    [Vector3.new(-612.35009765625, 23.67499542236328, 270.6750183105469)] = { -- Cajero de colegio, en donde se vende comida ID 23
+        offsetX = 2.5,
+        offsetY = 3,
+        offsetZ = 1.5,
+        angulo = 50
+    },
+    [Vector3.new(-937.2838745117188, 23.80324935913086, -657.3499145507812)] = { -- Cajero de lavandaria, en donde se vende leche y eso ID 24
+        offsetX = -0.5,
+        offsetY = -0.5,
+        offsetZ = 0,
+        angulo = 0
+    },
+    [Vector3.new(-937.2838745117188, 23.80324935913086, -664.3499145507812)] = { -- Cajero de lavandaria, en donde se vende leche y eso ID 25
+        offsetX = -0.5,
+        offsetY = -0.5,
+        offsetZ = 0,
+        angulo = 0
+    },
+    [Vector3.new(-859.6049194335938, 23.92999839782715, -660.2750244140625)] = { -- Cajero de lavandaria, en donde se compra el pegamento ID 26
+        offsetX = 3.5,
+        offsetY = 0.5,
+        offsetZ = 2,
+        angulo = 0
+    },
+    [Vector3.new(-795.9052734375, 23.80215072631836, -655.1375122070312)] = { -- Cajero en donde se compra vehiculos ID 27
+        offsetX = 3,
+        offsetY = 0.5,
+        offsetZ = -1.5,
+        angulo = 0
+    },
+}
+
+-- Función para obtener configuración de un cajero específico
+local function obtenerConfigCajero(posicionCajero)
+    for coordenada, config in pairs(cajeroConfigs) do
+        -- Comparar con tolerancia de 0.1 studs
+        if (posicionCajero - coordenada).Magnitude < 0.1 then
+            return config
+        end
+    end
+    
+    -- Configuración por defecto si no se encuentra
+    return {offsetX = 0, offsetY = -4, offsetZ = 0}
+end
+
+local Players = game:GetService("Players")
+local StarterGui = game:GetService("StarterGui")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local currency = player:WaitForChild("DataFolder"):WaitForChild("Currency")
+
+pcall(function()
+	StarterGui:SetCore("TopbarEnabled", false)
+	StarterGui:SetCore("ResetButtonCallback", false)
+end)
+
+for _, v in ipairs(Enum.CoreGuiType:GetEnumItems()) do
+	pcall(function()
+		StarterGui:SetCoreGuiEnabled(v, false)
+	end)
+end
+
+UserInputService.MouseIconEnabled = false
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AutofarmGui"
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
+ScreenGui.DisplayOrder = 999999
+ScreenGui.Parent = playerGui
+
+local Background = Instance.new("Frame")
+Background.Size = UDim2.new(1,0,1,0)
+Background.BackgroundColor3 = Color3.fromRGB(0,0,0)
+Background.BorderSizePixel = 0
+Background.Parent = ScreenGui
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0,400,0,260)
+MainFrame.Position = UDim2.new(0.5,0,0.5,0)
+MainFrame.AnchorPoint = Vector2.new(0.5,0.5)
+MainFrame.BackgroundColor3 = Color3.fromRGB(10,10,10)
+MainFrame.BorderSizePixel = 0
+MainFrame.Parent = ScreenGui
+
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0,12)
+local Stroke = Instance.new("UIStroke", MainFrame)
+Stroke.Thickness = 1
+Stroke.Color = Color3.fromRGB(120,120,120)
+
+Nombre = Instance.new("TextLabel")
+Nombre.Size = UDim2.new(1,0,0,36)
+Nombre.Position = UDim2.new(0,0,0,10)
+Nombre.BackgroundTransparency = 1
+Nombre.Text = player.DisplayName
+Nombre.Font = Enum.Font.GothamMedium
+Nombre.TextSize = 22
+Nombre.TextColor3 = Color3.fromRGB(180,180,180)
+Nombre.TextXAlignment = Enum.TextXAlignment.Center
+Nombre.Parent = MainFrame
+
+TimeDHC = Instance.new("TextLabel")
+TimeDHC.Size = UDim2.new(0,140,0,30)
+TimeDHC.Position = UDim2.new(0.62,0,0.02,0)
+TimeDHC.BackgroundTransparency = 1
+TimeDHC.Text = "00:00:00"
+TimeDHC.Font = Enum.Font.Gotham
+TimeDHC.TextSize = 18
+TimeDHC.TextColor3 = Color3.fromRGB(150,150,150)
+TimeDHC.Parent = MainFrame
+
+local StatsFrame = Instance.new("Frame")
+StatsFrame.Size = UDim2.new(0,360,0,140)
+StatsFrame.Position = UDim2.new(0.5,0,0.5,10)
+StatsFrame.AnchorPoint = Vector2.new(0.5,0.5)
+StatsFrame.BackgroundColor3 = Color3.fromRGB(0,0,0)
+StatsFrame.BorderSizePixel = 0
+StatsFrame.Parent = MainFrame
+Instance.new("UICorner", StatsFrame).CornerRadius = UDim.new(0,10)
+
+OldMoney = Instance.new("TextLabel")
+OldMoney.Size = UDim2.new(0,160,0,40)
+OldMoney.Position = UDim2.new(0.05,0,0,0)
+OldMoney.BackgroundTransparency = 1
+OldMoney.Text = "Old Money:"
+OldMoney.Font = Enum.Font.Gotham
+OldMoney.TextSize = 15
+OldMoney.TextColor3 = Color3.fromRGB(200,200,200)
+OldMoney.TextXAlignment = Enum.TextXAlignment.Left
+OldMoney.Parent = StatsFrame
+
+OldMoneyReal = Instance.new("TextLabel")
+OldMoneyReal.Size = UDim2.new(0,160,0,40)
+OldMoneyReal.Position = UDim2.new(0.45,0,0,0)
+OldMoneyReal.BackgroundTransparency = 1
+OldMoneyReal.Font = Enum.Font.GothamMedium
+OldMoneyReal.TextSize = 16
+OldMoneyReal.TextColor3 = Color3.fromRGB(56,236,131)
+OldMoneyReal.TextXAlignment = Enum.TextXAlignment.Left
+OldMoneyReal.Parent = StatsFrame
+
+FarmingDHC = Instance.new("TextLabel")
+FarmingDHC.Size = UDim2.new(0,160,0,40)
+FarmingDHC.Position = UDim2.new(0.05,0,0.33,0)
+FarmingDHC.BackgroundTransparency = 1
+FarmingDHC.Text = "Farming:"
+FarmingDHC.Font = Enum.Font.Gotham
+FarmingDHC.TextSize = 15
+FarmingDHC.TextColor3 = Color3.fromRGB(200,200,200)
+FarmingDHC.TextXAlignment = Enum.TextXAlignment.Left
+FarmingDHC.Parent = StatsFrame
+
+FarmingReal = Instance.new("TextLabel")
+FarmingReal.Size = UDim2.new(0,160,0,40)
+FarmingReal.Position = UDim2.new(0.45,0,0.33,0)
+FarmingReal.BackgroundTransparency = 1
+FarmingReal.Font = Enum.Font.GothamMedium
+FarmingReal.TextSize = 16
+FarmingReal.TextColor3 = Color3.fromRGB(56,236,131)
+FarmingReal.TextXAlignment = Enum.TextXAlignment.Left
+FarmingReal.Parent = StatsFrame
+
+NewMoney = Instance.new("TextLabel")
+NewMoney.Size = UDim2.new(0,160,0,40)
+NewMoney.Position = UDim2.new(0.05,0,0.66,0)
+NewMoney.BackgroundTransparency = 1
+NewMoney.Text = "New Money:"
+NewMoney.Font = Enum.Font.Gotham
+NewMoney.TextSize = 15
+NewMoney.TextColor3 = Color3.fromRGB(200,200,200)
+NewMoney.TextXAlignment = Enum.TextXAlignment.Left
+NewMoney.Parent = StatsFrame
+
+NewMoneyReal = Instance.new("TextLabel")
+NewMoneyReal.Size = UDim2.new(0,160,0,40)
+NewMoneyReal.Position = UDim2.new(0.45,0,0.66,0)
+NewMoneyReal.BackgroundTransparency = 1
+NewMoneyReal.Font = Enum.Font.GothamMedium
+NewMoneyReal.TextSize = 16
+NewMoneyReal.TextColor3 = Color3.fromRGB(56,236,131)
+NewMoneyReal.TextXAlignment = Enum.TextXAlignment.Left
+NewMoneyReal.Parent = StatsFrame
+
+Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1,0,0,30)
+Status.Position = UDim2.new(0,0,1,-35)
+Status.BackgroundTransparency = 1
+Status.Text = "Loading..."
+Status.Font = Enum.Font.Gotham
+Status.TextSize = 17
+Status.TextColor3 = Color3.fromRGB(150,150,150)
+Status.TextXAlignment = Enum.TextXAlignment.Center
+Status.Parent = MainFrame
+
+local startMoney = currency.Value
+local startTime = os.time()
+
+local function fmt(n)
+	local s = tostring(n)
+	while true do
+		s, k = s:gsub("^(-?%d+)(%d%d%d)", "%1,%2")
+		if k == 0 then break end
+	end
+	return s
+end
+
+task.spawn(function()
+	while task.wait(0.5) do
+		local now = currency.Value
+		local profit = now - startMoney
+		local t = os.time() - startTime
+		local h = math.floor(t/3600)
+		local m = math.floor((t%3600)/60)
+		local s = t%60
+
+		OldMoneyReal.Text = "$" .. fmt(startMoney)
+		FarmingReal.Text = "+ $" .. fmt(profit)
+		NewMoneyReal.Text = "$" .. fmt(now)
+		TimeDHC.Text = string.format("%02d:%02d:%02d", h, m, s)
+	end
+end)
+
+-- src/logic/buyer.lua --
+
+local Kamaik = {
+    yaProcesadoKO = false,
+    AutoFarm = {
+        isStomping = false,
+        dineroActual = player:WaitForChild("DataFolder"):WaitForChild("Currency").Value,
+        lastTarget,
+        dineroTotalRecogido = 0,
+        Core = nil,
+        TimeFarm = 0,
+        posVuelo = nil,
+        vueloThread = false,
+        vueloActivo = false,
+        lastStompTime = nil,
+        deaths = 0
+    },
+    targettp = nil,
+}
+
+-- FUNCIONES LMG SYSTEM
+local function tieneTodasLasArmas()
+    local backpack = player:FindFirstChild("Backpack")
+    local character = player.Character
+    if not backpack and not character then return false end
+
+    local encontradas = {}
+
+    if backpack then
+        for _, item in ipairs(backpack:GetChildren()) do
+            if armasNecesarias[item.Name] then
+                encontradas[item.Name] = true
+            end
+        end
+    end
+
+    if character then
+        for _, item in ipairs(character:GetChildren()) do
+            if armasNecesarias[item.Name] then
+                encontradas[item.Name] = true
+            end
+        end
+    end
+
+    for arma, _ in pairs(armasNecesarias) do
+        if not encontradas[arma] then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function clickLMG()
+    local shop = workspace:FindFirstChild("Ignored") and workspace.Ignored:FindFirstChild("Shop")
+    if not shop then return false end
+    local lmg = shop:FindFirstChild("[LMG] - $4221")
+    if not lmg then return false end
+
+    --  XENO: Posicionar cámara antes de click
+    if ES_XENO and XENO_CAM_POSITIONS["LMG"] then
+        workspace.CurrentCamera.CFrame = XENO_CAM_POSITIONS["LMG"]
+        task.wait(0.1)
+    end
+
+    local clicked = false
+    local cd = lmg:FindFirstChildWhichIsA("ClickDetector", true)
+    if cd and typeof(fireclickdetector) == "function" then
+        pcall(function() fireclickdetector(cd) end)
+        clicked = true
+    end
+    for _, desc in ipairs(lmg:GetDescendants()) do
+        if desc:IsA("ProximityPrompt") then
+            pcall(function()
+                if typeof(fireproximityprompt) == "function" then
+                    fireproximityprompt(desc)
+                else
+                    desc.HoldDuration = 0
+                    desc:InputHoldBegin()
+                    task.wait(0.1)
+                    desc:InputHoldEnd()
+                end
+            end)
+            clicked = true
+        end
+    end
+    return clicked
+end
+local function clickAUG()
+    local shop = workspace:FindFirstChild("Ignored") and workspace.Ignored:FindFirstChild("Shop")
+    if not shop then return false end
+    local aug = shop:FindFirstChild("[AUG] - $2195")
+    if not aug then return false end
+
+    --  XENO: Posicionar cámara antes de click
+    if ES_XENO and XENO_CAM_POSITIONS["AUG"] then
+        workspace.CurrentCamera.CFrame = XENO_CAM_POSITIONS["AUG"]
+        task.wait(0.1)
+    end
+
+    local clicked = false
+    local cd = aug:FindFirstChildWhichIsA("ClickDetector", true)
+    if cd and typeof(fireclickdetector) == "function" then
+        pcall(function() fireclickdetector(cd) end)
+        clicked = true
+    end
+    for _, desc in ipairs(aug:GetDescendants()) do
+        if desc:IsA("ProximityPrompt") then
+            pcall(function()
+                if typeof(fireproximityprompt) == "function" then
+                    fireproximityprompt(desc)
+                else
+                    desc.HoldDuration = 0
+                    desc:InputHoldBegin()
+                    task.wait(0.1)
+                    desc:InputHoldEnd()
+                end
+            end)
+            clicked = true
+        end
+    end
+    return clicked
+end
+
+function limpiarVuelo()
+    Kamaik.AutoFarm.vueloActivo = false
+    Kamaik.AutoFarm.posVuelo = nil
+    Kamaik.AutoFarm.vueloThread = false
+
+    if workspace:FindFirstChild("Core") then
+        workspace.Core:Destroy()
+    end
+
+    local char = player.Character
+    if char then
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if root then root.CanCollide = true end
+        local humanoid = char:FindFirstChild("Humanoid")
+        if humanoid then humanoid.PlatformStand = false end
+    end
+end
+
+function activarVueloNuevo(targetCFrame, anguloOpcional)
+    local player = game.Players.LocalPlayer
+    local character = player.Character or player.CharacterAdded:Wait()
+    local root = character:WaitForChild("HumanoidRootPart")
+
+    -- Si se proporciona un ángulo, aplicarlo
+    if anguloOpcional then
+        local posicion = targetCFrame.Position
+        targetCFrame = CFrame.new(posicion) * CFrame.Angles(0, math.rad(anguloOpcional), 0)
+    end
+
+    root.CFrame = targetCFrame
+    root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+    root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+    
+    local humanoid = character:WaitForChild("Humanoid")
+    humanoid:ChangeState(Enum.HumanoidStateType.Landed)
+    
+    Kamaik.targettp = targetCFrame
+    limpiarVuelo()
+    task.wait(0.1)
+
+    if workspace:FindFirstChild("Core") then
+        workspace.Core:Destroy()
+    end
+
+    local Core = Instance.new("Part")
+    Core.Name = "Core"
+    Core.Size = Vector3.new(0.05, 0.05, 0.05)
+    Core.Anchored = false
+    Core.CanCollide = false
+    Core.Transparency = 1
+    Core.Parent = workspace
+
+    local weld = Instance.new("Weld", Core)
+    weld.Part0 = Core
+    weld.Part1 = character:WaitForChild("LowerTorso")
+    weld.C0 = CFrame.new(0, 0, 0)
+
+    local torso = Core
+    Kamaik.AutoFarm.vueloActivo = true
+    Kamaik.AutoFarm.Core = Core
+    Kamaik.AutoFarm.vueloThread = true
+
+    root.CanCollide = false
+    humanoid.PlatformStand = true
+
+    task.spawn(function()
+        local pos = Instance.new("BodyPosition", torso)
+        local gyro = Instance.new("BodyGyro", torso)
+        pos.Name = "EPIXPOS"
+        pos.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        pos.Position = targetCFrame.Position
+        gyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+        gyro.CFrame = targetCFrame
+
+        while Kamaik.AutoFarm.vueloActivo do
+            if root then
+                root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+                root.CFrame = Kamaik.targettp
+            end
+            
+            pos.Position = Kamaik.targettp.Position
+            gyro.CFrame = Kamaik.targettp
+            task.wait()
+        end
+    end)
+end
+
+local function attemptGetArmas(timeoutSeconds)
+    timeoutSeconds = timeoutSeconds or 30
+    local character = player.Character or player.CharacterAdded:Wait()
+    local HRP = character:WaitForChild("HumanoidRootPart")
+    
+    -- PRIMERO: Conseguir AUG
+    local augTP = Vector3.new(-273.05, 39, -213.31)
+    local targetCFrame = CFrame.new(augTP + Vector3.new(0, 3, 0))
+    
+    pcall(function()
+        activarVueloNuevo(targetCFrame)
+    end)
+    
+    local startTime = tick()
+    while not player.Backpack:FindFirstChild("[AUG]") and (tick() - startTime) < timeoutSeconds do
+        task.wait(1)
+        clickAUG()
+    end
+    
+    -- SEGUNDO: Conseguir LMG
+    local lmgTP = Vector3.new(-620.8822631835938, 10, -305.3392639160156)
+    targetCFrame = CFrame.new(lmgTP + Vector3.new(0, 3, 0))
+    
+    pcall(function()
+        activarVueloNuevo(targetCFrame)
+    end)
+    
+    startTime = tick()
+    while not player.Backpack:FindFirstChild("[LMG]") and (tick() - startTime) < timeoutSeconds do
+        task.wait(1)
+        clickLMG()
+    end
+    
+    return tieneTodasLasArmas()
+end
+
+local function equiparArma(nombreArma)
+    local char = player.Character
+    if not char then return false end
+    
+    local charHumanoid = char:FindFirstChildOfClass("Humanoid")
+    if not charHumanoid then return false end
+    
+    -- Si ya tiene el arma equipada, devolver true
+    local armaTool = char:FindFirstChild(nombreArma)
+    if armaTool then return true end
+    
+    -- Buscar ambas armas en la mochila
+    local aug = player.Backpack:FindFirstChild("[AUG]")
+    local lmg = player.Backpack:FindFirstChild("[LMG]")
+    
+    if not aug or not lmg then 
+        -- Si falta alguna arma, intentar equipar solo la que se pidió
+        local backpackArma = player.Backpack:FindFirstChild(nombreArma)
+        if backpackArma then
+            charHumanoid:EquipTool(backpackArma)
+            task.wait(0.5)
+            return char:FindFirstChild(nombreArma) ~= nil
+        end
+        return false
+    end
+    
+    -- Equipar ambas armas según cuál se pidió
+    if nombreArma == "[LMG]" then
+        aug.Parent = char
+        lmg.Parent = char
+    else -- "[AUG]"
+        lmg.Parent = char
+        aug.Parent = char
+    end
+    
+    task.wait(0.3)
+    return char:FindFirstChild(nombreArma) ~= nil
+end
+
+local function obtenerBalas(nombreArma)
+    nombreArma = nombreArma or armaActual or "[LMG]"
+    local tool = player.Character:FindFirstChild(nombreArma)
+    if tool then
+        local ammoVal = tool:FindFirstChild("Ammo") or tool:FindFirstChild("Clip") or tool:FindFirstChild("Bullets")
+        if ammoVal and ammoVal:IsA("IntValue") then
+            return ammoVal.Value, ammoVal
+        end
+    end
+    return nil, nil
+end
+
+local function recargar(nombreArma)
+    nombreArma = nombreArma or armaActual or "[LMG]"
+    local tool = player.Character:FindFirstChild(nombreArma)
+    if tool then
+        mainEvent:FireServer("Reload", tool)
+        
+        -- Sistema de hilos: verificar recarga en paralelo
+        task.spawn(function()
+            local startTime = tick()
+            while (tick() - startTime) < 7 do
+                task.wait(0.5)
+                local balas = obtenerBalas(nombreArma)
+                if balas and balas > 20 then
+                    return true  -- Recarga exitosa
+                end
+            end
+            -- Si llegamos aquí, falló la recarga
+            Status.Text = "Reload failed - buying " .. nombreArma .. " ammo..."
+            if nombreArma == "[LMG]" then
+                comprarAmmo()
+            elseif nombreArma == "[AUG]" then
+                comprarAmmoAUG()
+            end
+        end)
+        
+        return true
+    end
+    return false
+end
+
+
+local function clickAmmo()
+    local shop = workspace:FindFirstChild("Ignored") and workspace.Ignored:FindFirstChild("Shop")
+    if not shop then return false end
+    local ammo = shop:FindFirstChild("200 [LMG Ammo] - $338")
+    if not ammo then return false end
+
+    local clicked = false
+    local cd = ammo:FindFirstChildWhichIsA("ClickDetector", true)
+    if cd and typeof(fireclickdetector) == "function" then
+        pcall(function() fireclickdetector(cd) end)
+        clicked = true
+    end
+    for _, desc in ipairs(ammo:GetDescendants()) do
+        if desc:IsA("ProximityPrompt") then
+            pcall(function()
+                if typeof(fireproximityprompt) == "function" then
+                    fireproximityprompt(desc)
+                else
+                    desc.HoldDuration = 0
+                    desc:InputHoldBegin()
+                    task.wait(0.1)
+                    desc:InputHoldEnd()
+                end
+            end)
+            clicked = true
+        end
+    end
+    return clicked
+end
+local function clickAmmoAUG()
+    local shop = workspace:FindFirstChild("Ignored") and workspace.Ignored:FindFirstChild("Shop")
+    if not shop then return false end
+    local ammo = shop:FindFirstChild("90 [AUG Ammo] - $90")
+    if not ammo then return false end
+
+    local clicked = false
+    local cd = ammo:FindFirstChildWhichIsA("ClickDetector", true)
+    if cd and typeof(fireclickdetector) == "function" then
+        pcall(function() fireclickdetector(cd) end)
+        clicked = true
+    end
+    for _, desc in ipairs(ammo:GetDescendants()) do
+        if desc:IsA("ProximityPrompt") then
+            pcall(function()
+                if typeof(fireproximityprompt) == "function" then
+                    fireproximityprompt(desc)
+                else
+                    desc.HoldDuration = 0
+                    desc:InputHoldBegin()
+                    task.wait(0.1)
+                    desc:InputHoldEnd()
+                end
+            end)
+            clicked = true
+        end
+    end
+    return clicked
+end
+local function teleportWithRandomFall()
+    limpiarVuelo()
+    local char = player.Character or player.CharacterAdded:Wait()
+    if not char then return end
+    
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    
+    local randomPosition = Vector3.new(
+        math.random(-38000000, 38000000), 
+        math.random(0, 20000000), 
+        math.random(-38000000, 38000000)
+    )
+    
+    root.CFrame = CFrame.new(randomPosition)
+    
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if humanoid then 
+        humanoid:ChangeState(Enum.HumanoidStateType.Freefall) 
+    end
+end
+
+local function comprarAmmo()
+    if Kamaik.AutoFarm.isStomping then return false end
+    local character = player.Character or player.CharacterAdded:Wait()
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    
+    if humanoid then
+        humanoid:UnequipTools()
+        task.wait(0.3)
+    end
+    
+    local ammoTP = Vector3.new(-616.1832120117188, 10, -305.33917236328125)
+    activarVueloNuevo(CFrame.new(ammoTP + Vector3.new(0, 3, 0)))
+    task.wait(1)
+    
+    local shop = workspace:FindFirstChild("Ignored") and workspace.Ignored:FindFirstChild("Shop")
+    if not shop then 
+        Status.Text = "Error - Shop not found"
+        return false 
+    end
+    
+    local ammo = shop:FindFirstChild("200 [LMG Ammo] - $338")
+    if not ammo then 
+        Status.Text = "LMG ammo not found"
+        return false 
+    end
+    
+    --  INICIAR THREAD DE CÁMARA CONTINUO
+    local detenerCamara = nil
+    if ES_XENO and XENO_CAM_POSITIONS["LMG_AMMO"] then
+        detenerCamara = forzarCamaraXeno("LMG_AMMO")
+        task.wait(0.3)
+    end
+    
+    local comprasExitosas = 0
+    
+    for i = 1, 14 do
+        Status.Text = "Buying LMG ammo (" .. i .. "/14)..."
+        clickAmmo()
+        comprasExitosas = comprasExitosas + 1
+        task.wait(0.3)
+    end
+    
+    --  DETENER THREAD DE CÁMARA
+    if detenerCamara then detenerCamara() end
+    
+    Status.Text = "Bought " .. comprasExitosas .. " LMG ammo"
+    teleportWithRandomFall()
+    
+    task.wait(0.5)
+    if equiparArma("[LMG]") then
+        task.wait(0.3)
+        recargar("[LMG]")
+        task.wait(2)
+    end
+    
+    Status.Text = "ready"
+    return true
+end
+
+local function comprarAmmoAUG()
+    if Kamaik.AutoFarm.isStomping then return false end
+    local character = player.Character or player.CharacterAdded:Wait()
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    
+    if humanoid then
+        humanoid:UnequipTools()
+        task.wait(0.3)
+    end
+    
+    local ammoTP = Vector3.new(-278.03, 39, -213.39)
+    activarVueloNuevo(CFrame.new(ammoTP + Vector3.new(0, 3, 0)))
+    task.wait(1)
+    
+    local shop = workspace:FindFirstChild("Ignored") and workspace.Ignored:FindFirstChild("Shop")
+    if not shop then return false end
+    
+    local ammo = shop:FindFirstChild("90 [AUG Ammo] - $90")
+    if not ammo then return false end
+    
+    --  INICIAR THREAD DE CÁMARA CONTINUO
+    local detenerCamara = nil
+    if ES_XENO and XENO_CAM_POSITIONS["AUG_AMMO"] then
+        detenerCamara = forzarCamaraXeno("AUG_AMMO")
+        task.wait(0.3)
+    end
+    
+    local comprasExitosas = 0
+    
+    for i = 1, 10 do
+        Status.Text = "Buying AUG ammo (" .. i .. "/10)..."
+        clickAmmoAUG()
+        comprasExitosas = comprasExitosas + 1
+        task.wait(0.3)
+    end
+    
+    --  DETENER THREAD DE CÁMARA
+    if detenerCamara then detenerCamara() end
+    
+    teleportWithRandomFall()
+    
+    task.wait(0.5)
+    if equiparArma("[AUG]") then
+        task.wait(0.3)
+        recargar("[AUG]")
+        task.wait(2)
+    end
+    
+    Status.Text = "Ready"
+    return true
+end
+-- ============= SISTEMA ANTI-JAIL =============
+local function verificarYRecargarArmas()
+    local char = player.Character
+    if not char then return false end
+    
+    -- Verificar si tiene las armas
+    if not tieneTodasLasArmas() then
+        Status.Text = "Anti-Jail: Getting weapons..."
+        if not attemptGetArmas() then
+            return false
+        end
+        task.wait(0.5)
+    end
+    
+    -- Equipar y verificar LMG
+    if not equiparArma("[LMG]") then
+        return false
+    end
+    
+    task.wait(0.3)
+    local balas = obtenerBalas("[LMG]")
+    if not balas or balas <= 0 then
+        Status.Text = "Anti-Jail: Reloading..."
+        recargar("[LMG]")
+        task.wait(2)
+        
+        local nuevasBalas = obtenerBalas("[LMG]")
+        if not nuevasBalas or nuevasBalas <= 0 then
+            Status.Text = "Anti-Jail: Buying Ammo..."
+            comprarAmmo()
+            task.wait(3)
+            recargar("[LMG]")
+            task.wait(1)
+        end
+    end
+    
+    return true
+end
+
+local function clickKey()
+    local shop = workspace:FindFirstChild("Ignored") and workspace.Ignored:FindFirstChild("Shop")
+    if not shop then 
+        return false 
+    end
+    
+    local keyItem = shop:FindFirstChild("[Key] - $137")
+    if not keyItem then 
+        return false 
+    end
+
+    local clicked = false
+    
+    -- Intentar con ClickDetector en todos los descendants
+    for _, desc in ipairs(keyItem:GetDescendants()) do
+        if desc:IsA("ClickDetector") then
+            if typeof(fireclickdetector) == "function" then
+                local success = pcall(function() 
+                    fireclickdetector(desc) 
+                end)
+                if success then
+                    clicked = true
+                    break
+                end
+            end
+        end
+    end
+    
+    -- Si no funcionó con ClickDetector, intentar con ProximityPrompt
+    if not clicked then
+        for _, desc in ipairs(keyItem:GetDescendants()) do
+            if desc:IsA("ProximityPrompt") then
+                pcall(function()
+                    if typeof(fireproximityprompt) == "function" then
+                        fireproximityprompt(desc)
+                    else
+                        desc.HoldDuration = 0
+                        desc:InputHoldBegin()
+                        task.wait(0.1)
+                        desc:InputHoldEnd()
+                    end
+                end)
+                clicked = true
+                break
+            end
+        end
+    end
+    
+    return clicked
+end
+
+local function stopAutoShoot()
+    isAutoShooting = false
+    currentTarget = nil
+end
+
+local function checkJailStatus()
+    local df = player:FindFirstChild("DataFolder")
+    local info = df and df:FindFirstChild("Information")
+    local jailValue = info and info:FindFirstChild("Jail")
+    
+    if jailValue then
+        local jailTime = tonumber(jailValue.Value)
+        if jailTime and jailTime > 0 then
+            return true, jailTime
+        end
+    end
+    
+    return false, 0
+end
+
+local function unJailProcess()
+    if antiJailRunning then return end
+    antiJailRunning = true
+    jailProcessActive = true  -- BLOQUEAR TODO
+    
+    Status.Text = "Jailed, unjailing soon"
+    
+    -- Detener cualquier disparo activo
+    stopAutoShoot()
+    limpiarVuelo()
+    
+    local keyTarget = workspace:FindFirstChild("Ignored") and 
+                      workspace.Ignored:FindFirstChild("Shop") and 
+                      workspace.Ignored.Shop:FindFirstChild("[Key] - $137")
+    
+    if not keyTarget or not keyTarget:FindFirstChild("Head") then
+        Status.Text = "Error - Key shop not found"
+        antiJailRunning = false
+        jailProcessActive = false
+        return
+    end
+    
+    local keyPosition = Vector3.new(-271, 24, -245)
+    local targetCFrame = CFrame.new(keyPosition + Vector3.new(0, 3, 0))
+    Status.Text = "Anti-Jail: Teleporting to key shop..."
+    
+    pcall(function()
+        activarVueloNuevo(targetCFrame)
+    end)
+    
+    task.wait(2)
+    
+    -- Comprar llave
+    Status.Text = "Anti-Jail: Buying key..."
+    for i = 1, 5 do
+        clickKey()
+        task.wait(0.5)
+    end
+    
+    task.wait(1)
+    
+    -- Equipar llave
+    local backpack = player:FindFirstChild("Backpack")
+    if backpack and backpack:FindFirstChild(keyItemName) then
+        local char = player.Character
+        if char then
+            local humanoid = char:FindFirstChildOfClass("Humanoid")
+            if humanoid then
+                Status.Text = "Anti-Jail: Equipping key..."
+                pcall(function()
+                    humanoid:EquipTool(backpack[keyItemName])
+                end)
+                task.wait(2)  -- Esperar más tiempo
+            end
+        end
+    end
+    
+    -- Esperar a que se use la llave y salga de jail
+    Status.Text = "Anti-Jail: Waiting to escape..."
+    local maxWait = 15
+    local waited = 0
+    while waited < maxWait do
+        task.wait(1)
+        waited = waited + 1
+        
+        local stillJailed, currentJailTime = checkJailStatus()
+        if not stillJailed then
+            Status.Text = "Anti-Jail: Successfully unjailed"
+            break
+        end
+    end
+    
+    -- Verificación final
+    local finalCheck, _ = checkJailStatus()
+    if finalCheck then
+        Status.Text = "Anti-Jail: unjail failed, restarting..."
+        antiJailRunning = false
+        jailProcessActive = false
+        task.wait(2)
+        unJailProcess()  -- Reintentar
+        return
+    end
+    
+    -- Preparar LMG
+    if verificarYRecargarArmas() then
+        Status.Text = "Anti-Jail: Ready"
+    end
+    
+    teleportWithRandomFall()
+    task.wait(2)
+    
+    antiJailRunning = false
+    jailProcessActive = false  
+end
+
+local function startAutoShoot(target)
+    if not target or not target:FindFirstChild("Head") then return end
+    
+    currentTarget = target
+    isAutoShooting = true
+    
+    local connection
+    connection = RunService.Heartbeat:Connect(function()   
+        if not currentTarget or not currentTarget.Parent or not currentTarget:FindFirstChild("Humanoid") or currentTarget.Humanoid.Health <= 0 then
+            isAutoShooting = false
+            connection:Disconnect()
+            return
+        end
+        
+        local head = currentTarget:FindFirstChild("Head")
+        if not head then
+            isAutoShooting = false
+            connection:Disconnect()
+            return
+        end
+        
+        local char = player.Character
+        if not char then return end
+        
+        --  USAR EL ARMA ACTUAL (AUG o LMG)
+        local nombreArmaActual = armaActual or "[AUG]"
+        local armaTool = char:FindFirstChild(nombreArmaActual)
+        
+        if not armaTool or not armaTool:FindFirstChild("Handle") then
+            local backpackArma = player.Backpack:FindFirstChild(nombreArmaActual)
+            if backpackArma then
+                backpackArma.Parent = char
+                task.wait(0.1)
+                return
+            else
+                isAutoShooting = false
+                connection:Disconnect()
+                return
+            end
+        end
+        
+        local ok, err = pcall(function()
+            mainEvent:FireServer(
+                "ShootGun",
+                armaTool.Handle,
+                armaTool.Handle.CFrame.Position,
+                head.Position,
+                head,
+                Vector3.new(0, 0, -1)
+            )
+        end)
+        
+    end)
+end
+local function autoReloadSystem()
+    task.spawn(function()
+        while true do
+            task.wait(0.5)
+            if VAULT_ROBANDO then
+                task.wait(2)
+                continue
+            end
+            -- DETENER SI ESTÁ EN PROCESO DE JAIL
+            if jailProcessActive then
+                task.wait(2)
+                continue
+            end
+            
+            local char = player.Character
+            if not char then
+                task.wait(1)
+                continue
+            end
+            
+            local balas, ammoVal = obtenerBalas()
+            if balas and balas == 0 then
+                Status.Text = "Reloading..."
+                
+                -- DETENER AUTO-SHOOT ANTES DE RECARGAR
+                stopAutoShoot()
+                
+                recargar()
+                
+                local startTime = tick()
+                local recargado = false
+                
+                while (tick() - startTime) < 10 do
+                    task.wait(0.5)
+                    local nuevasBalas = obtenerBalas()
+                    if nuevasBalas and nuevasBalas > 20 then
+                        recargado = true
+                        Status.Text = "Reloading successfully"
+                        break
+                    end
+                end
+                
+                if not recargado then
+                    Status.Text = "Buying Ammo..."
+                    
+                    -- LIMPIAR TARGET Y DETENER DISPARO COMPLETAMENTE
+                    currentTarget = nil
+                    Kamaik.AutoFarm.lastTarget = nil
+                    stopAutoShoot()
+                    
+                    comprarAmmo()
+                    task.wait(2)
+                    recargar()
+                    
+                    -- VERIFICAR QUE SE RECARGÓ CORRECTAMENTE
+                    task.wait(1)
+                    local balasFinales = obtenerBalas()
+                    if balasFinales and balasFinales > 0 then
+                        Status.Text = "Ammo purchased successfully"
+                    else
+                        Status.Text = "Failed to buy ammo - retrying..."
+                    end
+                end
+            end
+        end
+    end)
+end
+
+
+for _, cajero in ipairs(workspace:WaitForChild("Cashiers"):GetChildren()) do
+    if cajero:FindFirstChild("Humanoid") and cajero:FindFirstChild("Head") then
+        for _, parte in ipairs(cajero:GetDescendants()) do
+            if parte:IsA("BasePart") then
+                parte.CanCollide = false
+            end
+        end
+    end
+end
+
+local HttpService = game:GetService("HttpService")
+local req = http_request or request
+
+getgenv().AutofarmSettings = getgenv().AutofarmSettings or {}
+getgenv().AutofarmSettings["Config"]["Fps"] = getgenv().AutofarmSettings["Config"]["Fps"] or 60
+getgenv().AutofarmSettings["Webhook"] = getgenv().AutofarmSettings["Webhook"] or {}
+getgenv().AutofarmSettings["Webhook"]["URL"] = getgenv().AutofarmSettings["Webhook"]["URL"] or ""
+getgenv().AutofarmSettings["Webhook"]["Interval"] = getgenv().AutofarmSettings["Webhook"]["Interval"] or 10
+
+-- Webhook system
+task.spawn(function()
+    task.wait(35)
+    local webhookURL = getgenv().AutofarmSettings["Webhook"]["URL"]
+    local webhookInterval = getgenv().AutofarmSettings["Webhook"]["Interval"]
+
+    if webhookURL ~= "" then
+        local adjustedInterval = (webhookInterval * 60) 
+        
+        while task.wait(adjustedInterval) do
+            local thumbnailUrl = "https://tr.rbxcdn.com/30DAY-AvatarHeadshot-Png/420x420.png"
+            local success, response = pcall(function()
+                return req({
+                    Url = "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=" .. player.UserId .. "&size=150x150&format=Png&isCircular=false",
+                    Method = "GET",
+                    Headers = { ["User-Agent"] = "Roblox" },
+                })
+            end)
+
+            if success and response.Success then
+                local data = HttpService:JSONDecode(response.Body)
+                if data and data.data and data.data[1] and data.data[1].imageUrl then
+                    thumbnailUrl = data.data[1].imageUrl
+                end
+            end
+
+            local data = {
+                avatar_url = "https://cdn.discordapp.com/attachments/1405030839393189968/1410075673715933214/da-hood-codes-july-2024_xdxa.png",
+                username = "AutoDHC",
+                embeds = {{
+                    title = "Webhook - " .. player.DisplayName,
+                    color = 5626245,
+                    timestamp = os.date("!%Y-%m-%dT%H:%M:%S.000Z"),
+                    thumbnail = { url = thumbnailUrl },
+                    fields = {
+                        { name = "Profit:", value = "```" .. FarmingReal.Text .. "```", inline = true },
+                        { name = "Wallet:", value = "```" .. NewMoneyReal.Text .. "```", inline = true },
+                        { name = "Time Elapsed:", value = "```" .. TimeDHC.Text .. "```", inline = false }
+                    }
+                }}
+            }
+
+            pcall(function()
+                req({
+                    Url = webhookURL,
+                    Method = "POST",
+                    Headers = { ["Content-Type"] = "application/json" },
+                    Body = HttpService:JSONEncode(data)
+                })
+            end)
+        end
+    end
+end)
+
+OldMoneyReal.Text = "$" .. formatWithCommas(Kamaik.AutoFarm.dineroActual)
+NewMoneyReal.Text = "$" .. formatWithCommas(Kamaik.AutoFarm.dineroActual)
+
+local dineroStats = player:WaitForChild("DataFolder"):WaitForChild("Currency")
+
+dineroStats:GetPropertyChangedSignal("Value"):Connect(function()
+    if dineroStats.Value ~= Kamaik.AutoFarm.dineroActual then
+        local diferencia = dineroStats.Value - Kamaik.AutoFarm.dineroActual
+        if diferencia > 0 then
+            Kamaik.AutoFarm.dineroTotalRecogido += diferencia
+            FarmingReal.Text = "$" .. formatWithCommas(Kamaik.AutoFarm.dineroTotalRecogido)
+            NewMoneyReal.Text = "$" .. formatWithCommas(dineroStats.Value)
+        end
+        Kamaik.AutoFarm.dineroActual = dineroStats.Value
+    end
+end)
+
+-- server hop
+local defaultBlacklistedIDs = {}
+
+local function getBotIDsFromAPI()
+    local url = "https://kamaik-autofarm.uk/api/clientes/get-all-ids?key=" .. urlEncode(script_key)
+    
+    if not request then
+        botIDs = {}
+        return
+    end
+    
+    local success, response = pcall(function()
+        return request({
+            Url = url,
+            Method = "GET",
+            Headers = {
+                ["User-Agent"] = "Roblox/WinInet"
+            },
+            Timeout = 30
+        })
+    end)
+    
+    if not success then
+        botIDs = {}
+        return
+    end
+    
+    if not response then
+        botIDs = {}
+        return
+    end
+    
+    --  AGREGAR VERIFICACIÓN DUAL
+    local isSuccess = response.Success or (response.StatusCode and response.StatusCode == 200)
+    if not isSuccess then
+        botIDs = {}
+        return
+    end
+    
+    if not response.Body or response.Body == "" then
+        botIDs = {}
+        return
+    end
+    
+    local decodeSuccess, data = pcall(function()
+        return HttpService:JSONDecode(response.Body)
+    end)
+    
+    if not decodeSuccess then
+        botIDs = {}
+        return
+    end
+    
+    if not data or not data.idsArray then
+        botIDs = {}
+        return
+    end
+    
+    botIDs = data.idsArray
+end
+getBotIDsFromAPI()
+
+
+local cajerosIgnorados = {
+    Vector3.new(596.3018798828125, 53.366783142089844, -471.41094970703125),
+    Vector3.new(-626.9984741210938, 24.90001678466797, -285.0621643066406),
+    Vector3.new(-940.498779296875, 24.900001525878906, -162.76400756835938),
+    Vector3.new(-862.198486328125, 24.500015258789062, -90.90840911865234),
+    Vector3.new(-937.2838745117188, 23.80324935913086, -657.3499145507812)
+}
+
+-- Agregar esta lista GLOBAL al inicio del script (con las otras variables globales)
+local cajerosInmediatos = {
+    Vector3.new(-474.3752136230469, 24.99999237060547, -292.2875671386719),
+    Vector3.new(-474.1751708984375, 25.000017166137695, -284.087646484375),
+    Vector3.new(-474.1751708984375, 25.000017166137695, -276.287841796875),
+    Vector3.new(95.30172729492188, 24.700010299682617, -519.1631469726562),
+    Vector3.new(-450.2978820800781, 24.900001525878906, -330.16424560546875),
+    Vector3.new(-950.89892578125, 24.900001525878906, -162.76400756835938),
+    Vector3.new(-940.498779296875, 24.900001525878906, -162.76400756835938)
+}
+
+-- Función para verificar si un cajero es de tipo "inmediato"
+local function esCajeroInmediato(posicion)
+    for _, posInmediata in ipairs(cajerosInmediatos) do
+        if (posicion - posInmediata).Magnitude < 0.5 then
+            return true
+        end
+    end
+    return false
+end
+
+-- Función para verificar si un cajero está en la lista de ignorados
+local function esCajeroIgnorado(posicion)
+    for _, posIgnorada in ipairs(cajerosIgnorados) do
+        if (posicion - posIgnorada).Magnitude < 0.5 then
+            return true
+        end
+    end
+    return false
+end
+
+local function serverHop()
+    --  PROTECCIÓN ANTI-CICLO INFINITO
+    local tiempoDesdeUltimoHop = tick() - LAST_HOP_TIME
+    
+    if tiempoDesdeUltimoHop < 30 then
+        HOP_COUNT = HOP_COUNT + 1
+        if HOP_COUNT >= 3 then
+            local esperaExtra = HOP_COUNT * 15
+            Status.Text = "Cycle detected, waiting " .. esperaExtra .. "s..."
+            task.wait(esperaExtra)
+        end
+    else
+        HOP_COUNT = 0
+    end
+    
+    LAST_HOP_TIME = tick()
+    IGNORE_BOT_DETECTION_UNTIL = tick() + 60
+
+    Kamaik.yaProcesadoKO = false
+    Kamaik.AutoFarm.isStomping = false
+    Kamaik.AutoFarm.lastTarget = nil
+    Kamaik.AutoFarm.dineroTotalRecogido = 0
+    Kamaik.AutoFarm.TimeFarm = 0
+    Kamaik.AutoFarm.lastStompTime = nil
+    Kamaik.AutoFarm.deaths = 0
+
+    Kamaik.AutoFarm.dineroActual = player:WaitForChild("DataFolder"):WaitForChild("Currency").Value
+    Status.Text = "ServerHopping..."
+    
+    --  DELAY ÚNICO POR BOT (basado en UserId)
+    local delayBase = (player.UserId % 10) * 0.5
+    local delayRandom = math.random() * 3
+    local delayTotal = delayBase + delayRandom + 1
+    Status.Text = "Waiting " .. string.format("%.1f", delayTotal) .. "s..."
+    task.wait(delayTotal)
+    
+    local Player = game.Players.LocalPlayer    
+    local Http = game:GetService("HttpService")
+    local TPS = game:GetService("TeleportService")
+    local Api = "https://games.roblox.com/v1/games/"
+    
+    local _place, _id = game.PlaceId, game.JobId
+
+    local sortOrder = "Asc"
+    local minPlayers = 0
+    local maxPlayers = math.huge
+    
+    if MAX_PLAYERS_CONFIG > 0 then
+        sortOrder = "Asc"
+        minPlayers = 0
+        maxPlayers = MAX_PLAYERS_CONFIG - 1
+        Status.Text = "Finding server with max " .. MAX_PLAYERS_CONFIG .. " players..."
+    elseif getgenv().AutofarmSettings.Serverhop.Type == 1 then
+        sortOrder = "Asc"
+        minPlayers = 0
+        maxPlayers = 5
+    elseif getgenv().AutofarmSettings.Serverhop.Type == 2 then
+        sortOrder = "Desc"
+        minPlayers = 6
+        maxPlayers = 25
+    else
+        sortOrder = "Asc"
+    end
+    
+    local _servers = Api .. _place .. "/servers/Public?sortOrder=" .. sortOrder .. "&limit=100"
+
+    local function ListServers(cursor)
+        local success, result = pcall(function()
+            local Raw = game:HttpGet(_servers .. ((cursor and "&cursor=" .. cursor) or ""))
+            return Http:JSONDecode(Raw)
+        end)
+        
+        if success then
+            return result
+        else
+            return nil
+        end
+    end
+
+    local blacklistedIDs = getgenv().AutofarmSettings.Serverhop.Blacklisted_IDs or {}
+    local combinedBlacklist = {}
+    
+    for _, id in ipairs(blacklistedIDs) do
+        combinedBlacklist[tostring(id)] = true
+    end
+
+    local attemptCount = 0
+    local maxAttempts = 10
+    local serversChecked = 0
+    
+    local validServers = {}
+    
+    local Next
+    repeat
+        local Servers = ListServers(Next)
+        
+        if not Servers or not Servers.data then
+            task.wait(2)
+            attemptCount = attemptCount + 1
+            if attemptCount >= maxAttempts then
+                break
+            end
+            continue
+        end
+        
+        for _, v in ipairs(Servers.data) do
+            serversChecked = serversChecked + 1
+            
+            if v.id ~= _id and v.playing < v.maxPlayers then
+                if v.playing >= minPlayers and v.playing <= maxPlayers then
+                    if not combinedBlacklist[tostring(v.id)] then
+                        if (v.maxPlayers - v.playing) >= 2 then
+                            table.insert(validServers, {
+                                id = v.id,
+                                playing = v.playing,
+                                maxPlayers = v.maxPlayers
+                            })
+                        end
+                    end
+                end
+            end
+        end
+        
+        Next = Servers.nextPageCursor
+        attemptCount = attemptCount + 1
+        
+        if #validServers >= 20 then
+            break
+        end
+        
+    until not Next and attemptCount >= 3
+
+    if #validServers == 0 then
+        Status.Text = "No server found, retrying..."
+        task.wait(5)
+        serverHop()
+        return
+    end
+
+    Status.Text = "Found " .. #validServers .. " servers..."
+    
+    --  SELECCIÓN DISTRIBUIDA: Cada bot elige servidor diferente
+    local intentos = 0
+    local maxIntentos = math.min(#validServers, 10)
+    
+    --  CALCULAR OFFSET BASADO EN USERID (cada bot empieza en posición diferente)
+    local offsetInicial = (player.UserId % #validServers) + 1
+    
+    while intentos < maxIntentos and #validServers > 0 do
+        intentos = intentos + 1
+        
+        --  ELEGIR ÍNDICE BASADO EN USERID + INTENTO (distribuido)
+        local randomIndex = ((offsetInicial + intentos + math.random(0, 2)) % #validServers) + 1
+        local serverData = validServers[randomIndex]
+        
+        --  REMOVER DE LA LISTA PARA NO REPETIR
+        table.remove(validServers, randomIndex)
+        
+        Status.Text = "Trying random server (" .. serverData.playing .. " players)..."
+        
+        local s, r = pcall(TPS.TeleportToPlaceInstance, TPS, _place, serverData.id, Player)
+        
+        if s then 
+            Status.Text = "Teleporting to server with " .. serverData.playing .. " players..."
+            task.wait(10)
+            return
+        else
+            task.wait(0.5 + math.random() * 0.5)
+        end
+    end
+
+    Status.Text = "All servers failed, retrying..."
+    task.wait(3 + math.random() * 2)
+    serverHop()
+end
+
+local function checkBlacklistedPlayers()
+    if not getgenv().AutofarmSettings.Serverhop.Toggle then
+        return false
+    end
+    
+    local blacklistedIDs = getgenv().AutofarmSettings.Serverhop.Blacklisted_IDs or {}
+    local combinedBlacklist = {}
+    
+    for _, id in ipairs(defaultBlacklistedIDs) do
+        combinedBlacklist[tostring(id)] = true
+    end
+
+    for _, id in ipairs(blacklistedIDs) do
+        combinedBlacklist[tostring(id)] = true
+    end
+
+    -- Verificar blacklist normal
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= game.Players.LocalPlayer and combinedBlacklist[tostring(p.UserId)] then
+            serverHop()
+            return true
+        end
+    end
+    
+    --  VERIFICAR SI YA ESTOY ESTABLECIDO
+    local tiempoEnServer = tick() - SCRIPT_START_TIME
+    if tiempoEnServer > ESTABLECIDO_SEGUNDOS then
+        -- Ya estoy establecido, no me muevo por nadie
+        return false
+    end
+    
+    --  AÚN NO ESTABLECIDO: Usar lógica de ID (para colisiones simultáneas)
+    local hayBotConIdMayor = false
+    
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= game.Players.LocalPlayer then
+            for _, botId in ipairs(botIDs) do
+                if tostring(p.UserId) == tostring(botId) then
+                    if p.UserId > player.UserId then
+                        hayBotConIdMayor = true
+                        break
+                    end
+                end
+            end
+        end
+        if hayBotConIdMayor then break end
+    end
+    
+    if hayBotConIdMayor then
+        Status.Text = "Alt with higher ID found, serverhopping..."
+        serverHop()
+        return true
+    end
+    
+    return false 
+end
+
+function optimizarJugador(char)
+    if not char then return end
+
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.Transparency = 1
+            part.CanCollide = false
+            part.CastShadow = false
+        elseif part:IsA("Decal") or part:IsA("Texture") then
+            part.Transparency = 1
+        elseif part:IsA("ParticleEmitter") or part:IsA("Trail") then
+            part.Enabled = false
+        elseif part:IsA("Sound") then
+            part.Volume = 0
+        end
+    end
+end
+
+local RunService = game:GetService("RunService")
+RunService:Set3dRenderingEnabled(false)
+
+for _, plr in ipairs(game.Players:GetPlayers()) do
+    if plr.Character then
+        optimizarJugador(plr.Character)
+    end
+end
+
+Players.PlayerAdded:Connect(function(newPlayer)
+    
+    if MAX_PLAYERS_CONFIG > 0 then
+        local currentPlayers = #Players:GetPlayers()
+        if currentPlayers > MAX_PLAYERS_CONFIG then
+            Status.Text = "Max players exceeded (" .. currentPlayers .. "/" .. MAX_PLAYERS_CONFIG .. ") - Hopping..."
+            task.wait(1)
+            serverHop()
+            return
+        end
+    end
+    
+    -- Si Serverhop está desactivado, solo optimizar sin hacer hop
+    if not getgenv().AutofarmSettings.Serverhop.Toggle then
+        newPlayer.CharacterAdded:Connect(function(char)
+            task.wait(3)
+            optimizarJugador(char)
+        end)
+        if newPlayer.Character then
+            optimizarJugador(newPlayer.Character)
+        end
+        return
+    end
+    
+    local blacklistedIDs = getgenv().AutofarmSettings.Serverhop.Blacklisted_IDs or {}
+    local combinedBlacklist = {}
+
+    for _, id in ipairs(defaultBlacklistedIDs) do
+        combinedBlacklist[tostring(id)] = true
+    end
+
+    for _, id in ipairs(blacklistedIDs) do
+        combinedBlacklist[tostring(id)] = true
+    end
+
+    if combinedBlacklist[tostring(newPlayer.UserId)] then
+        task.wait(1)
+        serverHop()
+    else
+        --  VERIFICAR SI YA ESTOY ESTABLECIDO
+        local tiempoEnServer = tick() - SCRIPT_START_TIME
+        
+        if tiempoEnServer > ESTABLECIDO_SEGUNDOS then
+            --  YA ESTABLECIDO: Me quedo siempre, el nuevo que decida
+            for _, botId in ipairs(botIDs) do
+                if tostring(newPlayer.UserId) == tostring(botId) then
+                    Status.Text = "Already done - staying (they will hop)"
+                    break
+                end
+            end
+        else
+            --  AÚN NO ESTABLECIDO: Lógica de ID (colisión simultánea)
+            for _, botId in ipairs(botIDs) do
+                if tostring(newPlayer.UserId) == tostring(botId) then
+                    if newPlayer.UserId > player.UserId then
+                        Status.Text = "New alt with higher ID, hopping..."
+                        task.wait(1)
+                        serverHop()
+                        return
+                    else
+                        Status.Text = "Staying..."
+                    end
+                    break
+                end
+            end
+        end
+    end
+end)
+local function checkDeaths()
+    if not getgenv().AutofarmSettings.Serverhop.Toggle then
+        return
+    end
+    local maxDeaths = getgenv().AutofarmSettings.Serverhop.Knocks or 0
+    if maxDeaths > 0 and Kamaik.AutoFarm.deaths >= maxDeaths then
+        Kamaik.AutoFarm.deaths = 0
+        serverHop()
+    end
+end
+
+local kickDetected = false
+local lastConnectionCheck = os.clock()
+
+local function executeServerHop()
+    if not getgenv().AutofarmSettings.Serverhop.Toggle then
+        return
+    end
+    if kickDetected then return end
+    kickDetected = true
+    
+    task.wait(0.3)
+    serverHop()
+end
+
+--  MÉTODO 1: HEARTBEAT CON OS.CLOCK (PRECISO A CUALQUIER FPS)
+task.spawn(function()
+    local lastCheck = os.clock()
+    
+    game:GetService("RunService").Heartbeat:Connect(function()
+        -- Solo verificar cada 0.5 segundos REALES
+        if os.clock() - lastCheck < 0.5 then return end
+        lastCheck = os.clock()
+        
+        -- Verificar conexión
+        if not player or not player.Parent then
+            executeServerHop()
+            return
+        end
+        
+        local char = player.Character
+        if char and not char.Parent then
+            executeServerHop()
+            return
+        end
+    end)
+end)
+
+--  MÉTODO 2: DETECTAR PROMPTS DE ERROR/KICK
+pcall(function()
+    game.CoreGui.RobloxPromptGui.promptOverlay.ChildAdded:Connect(function(child)
+        if child.Name == "ErrorPrompt" 
+        or child.Name:find("Disconnect") 
+        or child.Name:find("Kick")
+        or child.Name:find("Error") then
+            executeServerHop()
+        end
+    end)
+end)
+
+--  MÉTODO 3: HOOK DEL MÉTODO KICK (interceptar antes de ejecutar)
+pcall(function()
+    local mt = getrawmetatable(game)
+    if mt and setreadonly then
+        setreadonly(mt, false)
+        local oldNamecall = mt.__namecall
+        mt.__namecall = newcclosure(function(self, ...)
+            local method = getnamecallmethod()
+            if method == "Kick" and self == player then
+                executeServerHop()
+                return
+            end
+            return oldNamecall(self, ...)
+        end)
+        setreadonly(mt, true)
+    end
+end)
+
+--  MÉTODO 4: EVENTOS DE ANCESTRY
+game.Players.PlayerRemoving:Connect(function(playerWhoLeft)
+    if playerWhoLeft == player then
+        executeServerHop()
+    end
+end)
+
+player.AncestryChanged:Connect(function()
+    if not player.Parent then
+        executeServerHop()
+    end
+end)
+
+--  MÉTODO 5: TELEPORT FALLIDO
+game:GetService("TeleportService").TeleportInitFailed:Connect(function(_, teleportResult)
+    if teleportResult == Enum.TeleportResult.Flooded 
+    or teleportResult == Enum.TeleportResult.Failure then
+        task.wait(2)
+        serverHop()
+    end
+end)
+
+--  MÉTODO 6: DETECTAR LAG EXTREMO (posible kick inminente)
+task.spawn(function()
+    local lastPing = os.clock()
+    
+    while true do
+        task.wait(3)
+        local currentTime = os.clock()
+        local delta = currentTime - lastPing
+        
+        -- Si pasaron más de 10 segundos entre checks, algo está mal
+        if delta > 10 then
+            executeServerHop()
+            break
+        end
+        
+        lastPing = currentTime
+    end
+end)
+
+local function resetCharacter()
+    if not Kamaik.yaProcesadoKO then
+        if VAULT_ROBANDO then
+            stopAutoShoot()
+        end
+        Kamaik.yaProcesadoKO = true
+        BloquedKO = true
+        Kamaik.AutoFarm.isStomping = true
+        Kamaik.AutoFarm.lastStompTime = tick()
+        limpiarVuelo()
+        
+        Kamaik.AutoFarm.deaths += 1
+        checkDeaths()
+
+        if player.Character and player.Character:FindFirstChild("Humanoid") then
+            player.Character.Humanoid.Health = 0
+        end
+    end
+end
+
+checkBlacklistedPlayers()
+
+task.spawn(function()
+    task.wait(3)
+    
+     if MAX_PLAYERS_CONFIG > 0 then
+        local currentPlayers = #Players:GetPlayers()
+        if currentPlayers > MAX_PLAYERS_CONFIG then
+            Status.Text = "Server has " .. currentPlayers .. " players (limit: " .. MAX_PLAYERS_CONFIG .. ") - Hopping..."
+            task.wait(2)
+            serverHop()
+        else
+            Status.Text = "MAX_PLAYERS: " .. currentPlayers .. "/" .. MAX_PLAYERS_CONFIG
+        end
+    end
+end)
+
+player.CharacterAdded:Connect(function(char)
+    task.spawn(function()
+        local root = char:WaitForChild("HumanoidRootPart", 2)
+        if not root then
+            serverHop()
+            return
+        end
+        local cam = workspace.CurrentCamera
+        cam.CameraType = Enum.CameraType.Custom
+        cam.CameraSubject = char:WaitForChild("Humanoid")
+        
+        task.wait(0.5)
+        local isJailed, jailTime = checkJailStatus()
+        if isJailed then
+            Status.Text = "Anti-Jail: Jailed after respawn (" .. jailTime .. "s)"
+            unJailProcess()
+            return  
+        end
+        
+        -- Solo si NO está jaileado, continuar normal
+        root.CFrame = CFrame.new(0, 15000, 0)
+        task.wait(0.2)
+        teleportWithRandomFall()
+        optimizarJugador(char)
+        task.wait(4)
+        
+        --  PRIMERO: PROCESAR RESPAWN NORMAL (ARMAS, MUNICIÓN, ETC)
+        if Kamaik.yaProcesadoKO then
+            task.wait(0.1)
+            Kamaik.yaProcesadoKO = false
+            Kamaik.AutoFarm.isStomping = false
+            Status.Text = "Respawned successfully"
+            
+            --  APROVECHAR EL VOID PARA VERIFICAR Y RECARGAR ARMAS
+            Status.Text = "Checking weapons after respawn..."
+            task.wait(0.5)
+            
+            -- Verificar si tenemos las armas
+            if not tieneTodasLasArmas() then
+                Status.Text = "Missing weapons - getting them..."
+                if attemptGetArmas() then
+                    Status.Text = "Weapons obtained!"
+                    comprarAmmoAUG()
+                    task.wait(1)
+                    comprarAmmo()
+                    task.wait(1)
+                end
+            else
+                -- Tenemos ambas armas, verificar munición
+                local necesitaAUG = false
+                local necesitaLMG = false
+                
+                -- Verificar AUG
+                if equiparArma("[AUG]") then
+                    task.wait(0.3)
+                    local balasAUG = obtenerBalas("[AUG]")
+                    if not balasAUG or balasAUG <= 10 then
+                        Status.Text = "AUG needs reload..."
+                        recargar("[AUG]")
+                        task.wait(2.5)
+                        
+                        balasAUG = obtenerBalas("[AUG]")
+                        if not balasAUG or balasAUG <= 5 then
+                            necesitaAUG = true
+                        end
+                    end
+                end
+                
+                -- Verificar LMG
+                if equiparArma("[LMG]") then
+                    task.wait(0.3)
+                    local balasLMG = obtenerBalas("[LMG]")
+                    if not balasLMG or balasLMG <= 20 then
+                        Status.Text = "LMG needs reload..."
+                        recargar("[LMG]")
+                        task.wait(2.5)
+                        
+                        balasLMG = obtenerBalas("[LMG]")
+                        if not balasLMG or balasLMG <= 10 then
+                            necesitaLMG = true
+                        end
+                    end
+                end
+                
+                -- Comprar munición si es necesario
+                if necesitaAUG then
+                    Status.Text = "Buying AUG ammo after respawn..."
+                    comprarAmmoAUG()
+                    task.wait(1)
+                end
+                
+                if necesitaLMG then
+                    Status.Text = "Buying LMG ammo after respawn..."
+                    comprarAmmo()
+                    task.wait(1)
+                end
+            end
+            
+            -- Resetear flags para nuevo ciclo
+            AUG_GASTADA = false
+            armaActual = "[AUG]"
+            Status.Text = "Ready to farm!"
+        end
+
+        --  SEGUNDO: PROCESAR MUERTE DURANTE VAULT (SI APLICA)
+        if VAULT_ROBANDO then
+            Status.Text = "VAULT: Resumming..."
+            VAULT_ROBANDO = false
+            stopAutoShoot()
+            limpiarVuelo()
+            currentTarget = nil
+            Kamaik.AutoFarm.lastTarget = nil
+            teleportWithRandomFall()
+            VAULT_COOLDOWN = false
+        end
+
+        if BloquedKO then 
+            BloquedKO = false
+        end
+
+        local bodyEffects = char:WaitForChild("BodyEffects", 10)
+        local koStatus = bodyEffects and bodyEffects:FindFirstChild("K.O")
+        if koStatus then
+            koStatus:GetPropertyChangedSignal("Value"):Connect(function()
+                if koStatus.Value then
+                    resetCharacter()
+                end
+            end)
+        end
+    end)
+end)
+
+if player.Character then
+    local bodyEffects = player.Character:FindFirstChild("BodyEffects")
+    local koStatus = bodyEffects and bodyEffects:FindFirstChild("K.O")
+    if koStatus then
+        koStatus:GetPropertyChangedSignal("Value"):Connect(function()
+            if koStatus.Value then
+                limpiarVuelo()
+                resetCharacter()
+            end
+        end)
+    end
+end
+
+local function teleportTo(position)
+    local char = player.Character or player.CharacterAdded:Wait()
+    if not char then return end
+
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if root then
+        root.CFrame = CFrame.new(position)
+    end
+end
+
+local function getNearestCashier()
+    local char = player.Character or player.CharacterAdded:Wait()
+    if not char then return end
+
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    local closest, shortest = nil, math.huge
+
+    for _, v in pairs(workspace:WaitForChild("Cashiers"):GetChildren()) do
+        if v.Name == "VAULT" or v:IsDescendantOf(workspace.Cashiers:FindFirstChild("VAULT")) then
+            continue
+        end
+
+        if v:FindFirstChild("Head") and v:FindFirstChild("Humanoid") and v.Humanoid.Health > 0 then
+
+            local dist = (root.Position - v.Head.Position).Magnitude
+            if dist < shortest then
+                shortest, closest = dist, v
+            end
+        end
+    end
+
+    return closest
+end
+
+
+-- FUNCIÓN MODIFICADA PARA USAR LMG EN VEZ DE PUÑOS
+local function superDisparo(target)
+    if not target or not target:FindFirstChild("Head") then 
+        return false 
+    end
+    
+    local humanoid = target:FindFirstChild("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then
+        return false
+    end
+    
+    local char = player.Character or player.CharacterAdded:Wait()
+    if not char then return false end
+
+    local charHumanoid = char:FindFirstChildOfClass("Humanoid")
+    if not charHumanoid then return false end
+
+    -- ⚠️ VAULT SIGUE USANDO LMG SIEMPRE
+    if VAULT_ROBANDO then
+        armaActual = "[LMG]"
+        AUG_GASTADA = true
+    end
+
+    -- Determinar qué arma usar
+    local armaAUsar = armaActual or "[AUG]"
+    if AUG_GASTADA then
+        armaAUsar = "[LMG]"
+        armaActual = "[LMG]"
+    end
+
+    -- Equipar el arma inicial (SIN WAIT si ya está equipada)
+    if not char:FindFirstChild(armaAUsar) then
+        if not equiparArma(armaAUsar) then
+            Status.Text = "Failed to equip " .. armaAUsar
+            return false
+        end
+        task.wait(0.1)
+    end
+
+    -- Verificar balas iniciales
+    local balasIniciales = obtenerBalas(armaAUsar)
+    if not balasIniciales or balasIniciales <= 0 then
+        Status.Text = armaAUsar .. " empty at start - switching..."
+        local otraArma = (armaAUsar == "[AUG]") and "[LMG]" or "[AUG]"
+        
+        -- Recargar en background
+        task.spawn(function()
+            task.wait(0.3)
+            recargar(armaAUsar)
+        end)
+        
+        if otraArma == "[AUG]" and AUG_GASTADA then
+            otraArma = "[LMG]"
+        end
+        
+        armaActual = otraArma
+        if not equiparArma(otraArma) then
+            return false
+        end
+        task.wait(0.1)
+        
+        local balasOtraArma = obtenerBalas(otraArma)
+        if not balasOtraArma or balasOtraArma <= 0 then
+            if otraArma == "[LMG]" then
+                Status.Text = "LMG priority - buying NOW!"
+                AUG_GASTADA = true
+                comprarAmmo()
+                task.wait(3)
+                recargar("[LMG]")
+                task.wait(2)
+            else
+                Status.Text = "Ignoring AUG - using LMG"
+                AUG_GASTADA = true
+                armaActual = "[LMG]"
+                if equiparArma("[LMG]") then
+                    task.wait(0.1)
+                    local balasLMG = obtenerBalas("[LMG]")
+                    if not balasLMG or balasLMG <= 0 then
+                        comprarAmmo()
+                        task.wait(3)
+                        recargar("[LMG]")
+                        task.wait(2)
+                    end
+                end
+            end
+        end
+    end
+
+    armaActual = armaAUsar
+    local balasActuales = obtenerBalas(armaActual)
+    Status.Text = "Shooting with " .. armaActual .. " (" .. (balasActuales or 0) .. " rounds)"
+
+    --  DISPARAR INMEDIATAMENTE
+    startAutoShoot(target)
+    
+    local maxWaitTime = 15
+    local startTime = tick()
+    
+    while target and target.Parent and target:FindFirstChild("Humanoid") and target.Humanoid.Health > 0 do
+        if (tick() - startTime) > maxWaitTime then
+            Status.Text = "Shooting timeout"
+            break
+        end
+        
+        if not currentTarget then
+            Status.Text = "Target cleared"
+            break
+        end
+        
+        -- VERIFICAR BALAS CONSTANTEMENTE
+        local balasActuales = obtenerBalas(armaActual)
+        if balasActuales and balasActuales <= 0 then
+            stopAutoShoot()
+            
+            local armaVacia = armaActual
+            local otraArma = (armaVacia == "[AUG]") and "[LMG]" or "[AUG]"
+            
+            Status.Text = armaVacia .. " empty - reloading in background..."
+            
+            --  RECARGAR EN BACKGROUND (sin esperar)
+            task.spawn(function()
+                task.wait(0.3)
+                recargar(armaVacia)
+            end)
+            
+            --  CAMBIAR INMEDIATAMENTE A LA OTRA ARMA
+            Status.Text = "Switching to " .. otraArma .. "..."
+            
+            if otraArma == "[AUG]" and AUG_GASTADA then
+                otraArma = "[LMG]"
+            end
+            
+            armaActual = otraArma
+            
+            if not equiparArma(otraArma) then
+                Status.Text = "Failed to equip " .. otraArma
+                return false
+            end
+            
+            task.wait(0.1)
+            local balasOtraArma = obtenerBalas(otraArma)
+            
+            if balasOtraArma and balasOtraArma > 0 then
+                Status.Text = "Now using " .. otraArma .. " (" .. balasOtraArma .. " rounds)"
+                startAutoShoot(target)
+            else
+                -- La otra arma TAMBIÉN está vacía
+                Status.Text = otraArma .. " also empty..."
+                
+                if otraArma == "[LMG]" then
+                    Status.Text = "LMG priority - buying NOW!"
+                    AUG_GASTADA = true
+                    comprarAmmo()
+                    task.wait(3)
+                    recargar("[LMG]")
+                    task.wait(2)
+                    
+                    local balasLMG = obtenerBalas("[LMG]")
+                    if balasLMG and balasLMG > 0 then
+                        startAutoShoot(target)
+                    else
+                        return false
+                    end
+                else
+                    Status.Text = "Ignoring AUG - back to LMG"
+                    AUG_GASTADA = true
+                    armaActual = "[LMG]"
+                    
+                    if equiparArma("[LMG]") then
+                        task.wait(0.1)
+                        local balasLMG = obtenerBalas("[LMG]")
+                        
+                        if balasLMG and balasLMG > 0 then
+                            Status.Text = "Using LMG (" .. balasLMG .. " rounds)"
+                            startAutoShoot(target)
+                        else
+                            Status.Text = "LMG also empty - buying!"
+                            comprarAmmo()
+                            task.wait(3)
+                            recargar("[LMG]")
+                            task.wait(2)
+                            startAutoShoot(target)
+                        end
+                    else
+                        return false
+                    end
+                end
+            end
+        end
+        
+        task.wait(0.05)
+    end
+    
+    stopAutoShoot()
+    local targetMuerto = not target or not target.Parent or not target:FindFirstChild("Humanoid") or target.Humanoid.Health <= 0
+    
+    if targetMuerto then
+        Status.Text = "ATM destroyed with " .. armaActual
+    end
+    
+    return targetMuerto
+end
+
+local function recogerDineroCerca(cajeroPos)
+    local dropFolder = Workspace:WaitForChild("Ignored"):WaitForChild("Drop")
+    local char = player.Character or player.CharacterAdded:Wait()
+    if not char then return false, 0 end
+
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char:FindFirstChild("Humanoid")
+    if not root or not humanoid then return false, 0 end
+
+    local esCajeroEspecial = PRIORITIZE_SHOOTING and cajeroPos and esCajeroEspecialFunc(cajeroPos)
+    local recogio = false
+    local contadorRecogidos = 0
+    
+    -- DETERMINAR SI ES VAULT O ATM
+    local esVault = VAULT_ROBANDO
+    local radioDeteccion = esVault and root.Position or cajeroPos
+
+    --  XENO: INICIAR THREAD DE CÁMARA CONTINUO
+    local detenerCamara = nil
+    if ES_XENO then
+        local camKey = esVault and "VAULT_PICKUP" or "LMG_AMMO"
+        detenerCamara = forzarCamaraXeno(camKey)
+        task.wait(0.15)
+    end
+    
+    -- OBTENER CONFIG DEL CAJERO (para ángulo)
+    local config = obtenerConfigCajero(cajeroPos)
+    local anguloDelCajero = config.angulo or 0
+    
+    -- MAPEAR DROPS CERCANOS
+    local dropsCercanos = {}
+    for _, drop in ipairs(dropFolder:GetChildren()) do
+        if drop:IsA("Part") and drop.Name:find("Money") and (drop.Position - radioDeteccion).Magnitude <= 35 then
+            table.insert(dropsCercanos, {
+                drop = drop,
+                posicion = drop.Position,
+                distancia = (drop.Position - root.Position).Magnitude
+            })
+        end
+    end
+    
+    if #dropsCercanos == 0 then
+        if detenerCamara then detenerCamara() end
+        return false, 0
+    end
+    
+    -- Ordenar por distancia
+    table.sort(dropsCercanos, function(a, b) return a.distancia < b.distancia end)
+    
+    -- SI ES VAULT: Teleportarse al primer drop (sin ángulo)
+    if esVault and #dropsCercanos > 0 then
+        local primerDrop = dropsCercanos[1]
+        local posDrop = CFrame.new(primerDrop.posicion.X, primerDrop.posicion.Y - 4, primerDrop.posicion.Z)
+        activarVueloNuevo(posDrop)
+        task.wait(0.3)
+    end
+    
+    -- INTENTAR RECOGER TODOS DESDE POSICIÓN ACTUAL
+    local dropsRecogidos = {}
+    for idx, data in ipairs(dropsCercanos) do
+        if data.drop.Parent then
+            local startTime = tick()
+            while data.drop.Parent and (tick() - startTime) < 2 do
+                local clickDetector = data.drop:FindFirstChildOfClass("ClickDetector")
+                if clickDetector then
+                    pcall(fireclickdetector, clickDetector)
+                end
+                task.wait(clickInterval)
+            end
+
+            if not data.drop.Parent then
+                contadorRecogidos += 1
+                recogio = true
+                dropsRecogidos[idx] = true
+            
+                if pickupInterval > 0 and idx < #dropsCercanos then
+                    task.wait(pickupInterval)
+                end
+            end
+        end
+    end
+    
+    task.wait(0.2)
+    
+    -- BUSCAR EL PRIMER DROP QUE NO SE RECOGIÓ
+    local siguienteIdx = nil
+    for idx = 1, #dropsCercanos do
+        if not dropsRecogidos[idx] and dropsCercanos[idx].drop.Parent then
+            siguienteIdx = idx
+            break
+        end
+    end
+    
+    -- SI HAY DROPS PENDIENTES, TELEPORTARSE Y SEGUIR
+    while siguienteIdx do
+        local data = dropsCercanos[siguienteIdx]
+        
+        --  VERIFICAR SI EL DROP AÚN EXISTE ANTES DE TELEPORTARSE
+        if not data.drop.Parent then
+            dropsRecogidos[siguienteIdx] = true
+            siguienteIdx = nil
+            for idx = 1, #dropsCercanos do
+                if not dropsRecogidos[idx] and dropsCercanos[idx].drop.Parent then
+                    siguienteIdx = idx
+                    break
+                end
+            end
+            if not siguienteIdx then break end
+            continue
+        end
+        
+        -- Teleportarse al drop pendiente (con ángulo si NO es VAULT)
+        local posDrop = CFrame.new(data.posicion.X, data.posicion.Y - 4, data.posicion.Z)
+        if not esVault and anguloDelCajero > 0 then
+            activarVueloNuevo(posDrop, anguloDelCajero)
+        else
+            activarVueloNuevo(posDrop)
+        end
+        task.wait(0.3)
+        
+        --  VERIFICAR CUÁNTOS DROPS SE RECOGEN EN 0.5s
+        local dropsRecogidosEnEsteIntento = 0
+        local tiempoInicio = tick()
+        
+        -- Intentar recoger desde esta nueva posición
+        for idx = siguienteIdx, #dropsCercanos do
+            if not dropsRecogidos[idx] and dropsCercanos[idx].drop.Parent then
+                local dropData = dropsCercanos[idx]
+                local startTime = tick()
+                while dropData.drop.Parent and (tick() - startTime) < 2 do
+                    local clickDetector = dropData.drop:FindFirstChildOfClass("ClickDetector")
+                    if clickDetector then
+                        pcall(fireclickdetector, clickDetector)
+                    end
+                    task.wait(clickInterval)
+                end
+                
+                if not dropData.drop.Parent then
+                    contadorRecogidos += 1
+                    recogio = true
+                    dropsRecogidos[idx] = true
+                    dropsRecogidosEnEsteIntento += 1
+                    
+                    if pickupInterval > 0 and idx < #cajerosRotos then
+                        task.wait(pickupInterval)
+                    end
+                end
+            end
+        end
+        
+        --  SI NO RECOGIÓ NADA EN 0.5s, ABORTAR
+        local tiempoTranscurrido = tick() - tiempoInicio
+        if dropsRecogidosEnEsteIntento == 0 and tiempoTranscurrido >= 0.5 then
+            Status.Text = "Drop already collected - moving on..."
+            break
+        end
+        
+        task.wait(0.2)
+        
+        -- Buscar el siguiente drop pendiente
+        siguienteIdx = nil
+        for idx = 1, #dropsCercanos do
+            if not dropsRecogidos[idx] and dropsCercanos[idx].drop.Parent then
+                siguienteIdx = idx
+                break
+            end
+        end
+    end
+    
+    --  PAUSAS PARA CAJEROS ESPECIALES (solo ATMs con PrioritizeShooting)
+    if not esVault and esCajeroEspecial then
+        if contadorRecogidos == 4 then
+            Status.Text = "Break 1/2 - Teleporting..."
+            teleportWithRandomFall()
+            task.wait(2)
+            
+            local posVuelo = Vector3.new(
+                cajeroPos.X + config.offsetX,
+                cajeroPos.Y + config.offsetY - 4,
+                cajeroPos.Z + config.offsetZ
+            )
+            if anguloDelCajero > 0 then
+                activarVueloNuevo(CFrame.new(posVuelo), anguloDelCajero)
+            else
+                activarVueloNuevo(CFrame.new(posVuelo))
+            end
+            task.wait(0.5)
+            
+        elseif contadorRecogidos == 8 then
+            Status.Text = "Break 2/2 - Teleporting..."
+            teleportWithRandomFall()
+            task.wait(2)
+            
+            local posVuelo = Vector3.new(
+                cajeroPos.X + config.offsetX,
+                cajeroPos.Y + config.offsetY - 4,
+                cajeroPos.Z + config.offsetZ
+            )
+            if anguloDelCajero > 0 then
+                activarVueloNuevo(CFrame.new(posVuelo), anguloDelCajero)
+            else
+                activarVueloNuevo(CFrame.new(posVuelo))
+            end
+            task.wait(0.5)
+        end
+    end
+
+    --  DETENER THREAD DE CÁMARA
+    if detenerCamara then detenerCamara() end
+    
+    return recogio, contadorRecogidos
+end
+-- API: registro y heartbeat
+local function registrarBot(key, userId, dhcValue, statusValue, colorValue)
+    local sellerDiscordId = ""
+    if getgenv().AutofarmSettings and getgenv().AutofarmSettings["Config"] and getgenv().AutofarmSettings["Config"]["SellerDiscordId"] then
+        sellerDiscordId = getgenv().AutofarmSettings["Config"]["SellerDiscordId"]
+    end
+    
+    local params = "?key=" .. urlEncode(key)
+                .. "&userId=" .. urlEncode(tostring(userId))
+                .. "&dhc=" .. urlEncode(tostring(dhcValue))
+                .. "&status=" .. urlEncode(statusValue)
+                .. "&color=" .. urlEncode(colorValue)
+                .. "&sellerDiscordId=" .. urlEncode(sellerDiscordId)
+    
+    local url = "https://kamaik-autofarm.uk/api/bots/add" .. params
+    
+    if not request then 
+        return false
+    end
+    
+    local success, response = pcall(function()
+        return request({
+            Url = url,
+            Method = "GET",
+            Headers = {
+                ["User-Agent"] = "Roblox/WinInet"
+            },
+            Timeout = 30
+        })
+    end)
+    
+    if success and response then
+        if response.StatusCode == 200 or response.Success then
+            return true
+        end
+    end
+    
+    return false
+end
+
+local function enviarHeartbeat(key, userId, dhcValue)
+    local sellerDiscordId = ""
+    if getgenv().AutofarmSettings and getgenv().AutofarmSettings["Config"] and getgenv().AutofarmSettings["Config"]["SellerDiscordId"] then
+        sellerDiscordId = getgenv().AutofarmSettings["Config"]["SellerDiscordId"]
+    end
+    
+    local params = "?key=" .. urlEncode(key)
+                .. "&userId=" .. urlEncode(tostring(userId))
+                .. "&dhc=" .. urlEncode(tostring(dhcValue))
+                .. "&sellerDiscordId=" .. urlEncode(sellerDiscordId)
+    
+    local url = "https://kamaik-autofarm.uk/api/bots/heartbeat" .. params
+    
+    if not request then return false end
+    
+    pcall(function()
+        request({
+            Url = url,
+            Method = "GET",
+            Headers = {
+                ["User-Agent"] = "Roblox/WinInet"
+            },
+            Timeout = 30
+        })
+    end)
+    
+    return true
+end
+registrarBot(script_key, player.UserId, Kamaik.AutoFarm.dineroActual, "Farming", "green")
+
+task.spawn(function()
+    while true do
+        enviarHeartbeat(script_key, player.UserId, Kamaik.AutoFarm.dineroActual)
+        task.wait(60)
+    end
+end)
+
+local sistemaInicializado = false
+
+-- INICIALIZAR SISTEMA LMG
+task.spawn(function()
+    -- BLOQUEAR EL FARM PRINCIPAL
+    sistemaInicializado = false
+    
+    -- PRIORIDAD 1: Verificar y resolver jail ANTES de cualquier otra cosa
+    local isJailed, jailTime = checkJailStatus()
+    if isJailed then
+        Status.Text = "Anti-Jail: Detected jail (" .. jailTime .. "s)"
+        unJailProcess()
+        
+        local maxWaitTime = 30
+        local waitedTime = 0
+        while waitedTime < maxWaitTime do
+            task.wait(1)
+            waitedTime = waitedTime + 1
+            
+            local stillJailed, currentJailTime = checkJailStatus()
+            if not stillJailed then
+                Status.Text = "Anti-Jail: Successfully escaped!"
+                break
+            end
+            
+            Status.Text = "Anti-Jail: Waiting to escape... (" .. currentJailTime .. "s)"
+        end
+        
+        local finalCheck, _ = checkJailStatus()
+        if finalCheck then
+            Status.Text = "Anti-Jail: Retrying escape..."
+            unJailProcess()
+            task.wait(3)
+        end
+    end
+    
+    -- PRIORIDAD 2: Inicializar sistema LMG
+    Status.Text = "Initializing LMG System..."
+    
+    -- Verificar si tiene el arma
+    local tieneArma = tieneTodasLasArmas()
+    
+    if not tieneArma then
+        -- NO TIENE ARMA: Comprar arma Y munición
+        Status.Text = "Getting weapons..."
+        if attemptGetArmas() then
+            Status.Text = "Weapons obtained! Buying ammo..."
+            comprarAmmoAUG()
+            task.wait(2)
+            task.wait(1)
+            comprarAmmo()
+            task.wait(3) -- Esperar más tiempo para que termine de comprar
+            Status.Text = "LMG and ammo ready!"
+        end
+    else
+        -- SÍ TIENE ARMAS: Comprar munición para ambas
+        Status.Text = "Weapons detected! Buying ammo..."
+        comprarAmmoAUG()
+        task.wait(2)
+        comprarAmmo()
+        task.wait(3) -- Esperar más tiempo para que termine de comprar
+        Status.Text = "Ammo purchased!"
+    end
+    
+    -- Equipar y recargar para confirmar que todo está listo
+    if equiparArma("[LMG]") then
+        task.wait(0.5)
+        recargar()
+        task.wait(2)
+    end
+    
+    -- Iniciar sistema de auto-reload
+    autoReloadSystem()
+    task.wait(2)
+    
+    -- INICIALIZAR ARMA ACTUAL ANTES DE EMPEZAR
+    armaActual = "[AUG]"  --  AGREGAR ESTA LÍNEA
+    AUG_GASTADA = false   --  AGREGAR ESTA LÍNEA
+
+    -- DESBLOQUEAR EL FARM PRINCIPAL
+    sistemaInicializado = true
+    
+    --  ESPERAR A QUE LAS ARMAS ESTÉN CONFIRMADAS EN INVENTARIO
+    task.wait(2)
+    COMPRANDO_ARMAS = false  --  AHORA SÍ PERMITIR OPTIMIZACIÓN
+    
+    Status.Text = "System ready! Starting farm..."
+end)
+
+local function contarVaultsVivos()
+    local cashiers = workspace:WaitForChild("Cashiers")
+    local vaultsVivos = {}
+    
+    for _, obj in pairs(cashiers:GetChildren()) do
+        if obj.Name == "VAULT" and obj:FindFirstChild("Head") and obj:FindFirstChild("Humanoid") then
+            if obj.Humanoid.Health > 0 then
+                table.insert(vaultsVivos, obj)
+            end
+        end
+    end
+    
+    return vaultsVivos
+end
+
+task.spawn(function()
+    if not VAULT_SYSTEM_ENABLED then
+        return 
+    end
+    
+    if not getgenv().AutofarmSettings.VaultFarm.ForcedVault then
+        return
+    end
+    
+    local vaultsDisponibles = #contarVaultsVivos()
+    if vaultsDisponibles < 4 then
+        task.wait(4)
+        serverHop()
+    end
+end)
+
+task.wait(5)
+task.spawn(function()
+    task.wait(30)
+    while task.wait(1) do
+        Kamaik.AutoFarm.TimeFarm += 1
+        local horas = math.floor(Kamaik.AutoFarm.TimeFarm / 3600)
+        local minutos = math.floor((Kamaik.AutoFarm.TimeFarm % 3600) / 60)
+        local segundos = Kamaik.AutoFarm.TimeFarm % 60
+        TimeDHC.Text = string.format("%02d:%02d:%02d", horas, minutos, segundos)
+    end
+end)
+task.spawn(function()
+    task.wait(30)
+    local timeConfig = getgenv().AutofarmSettings.Serverhop.Time or 0
+    
+    if timeConfig > 0 then
+        local segundosEspera = timeConfig * 90 -- 1 = 90s, 2 = 180s, etc
+        task.wait(segundosEspera)
+        serverHop()
+    end
+end)
+local noCashierTimer = 0
+-- ========================================
+-- SISTEMA VAULT COMPLETO
+-- ========================================
+
+local function buscarDoor1()
+    local posicionObjetivo = Vector3.new(-490.23773193359375, 25.7447566986084, -285.2948303222656)
+    local distanciaMaxima = 1
+    
+    local map = workspace:FindFirstChild("MAP")
+    if not map or not map:FindFirstChild("Map") then return nil end
+    
+    for _, obj in pairs(map.Map:GetDescendants()) do
+        if obj:IsA("BasePart") then
+            if (obj.Position - posicionObjetivo).Magnitude <= distanciaMaxima then
+                return obj
+            end
+        end
+    end
+    return nil
+end
+
+local function buscarDoor2()
+    local posicionObjetivo = Vector3.new(-626.296, -20.589, -285.482)
+    local distanciaMaxima = 1
+    
+    local map = workspace:FindFirstChild("MAP")
+    if not map or not map:FindFirstChild("Map") or not map.Map:FindFirstChild("Vault") then return nil end
+    
+    for _, obj in pairs(map.Map.Vault:GetDescendants()) do
+        if obj:IsA("BasePart") then
+            if (obj.Position - posicionObjetivo).Magnitude <= distanciaMaxima then
+                return obj
+            end
+        end
+    end
+    return nil
+end
+
+local function comprarGranadas(cantidad)
+    if not VAULT_ROBANDO then return false end
+    if Kamaik.AutoFarm.isStomping then return false end
+    
+    local backpack = player:FindFirstChild("Backpack")
+    local grenadasActuales = 0
+    
+    if backpack then
+        for _, item in ipairs(backpack:GetChildren()) do
+            if item.Name == "[Grenade]" then
+                grenadasActuales = grenadasActuales + 1
+            end
+        end
+    end
+    
+    local grenadasNecesarias = cantidad - grenadasActuales
+    
+    if grenadasNecesarias <= 0 then
+        Status.Text = "Already have " .. grenadasActuales .. " grenades"
+        return true
+    end
+    
+    Status.Text = "Buying " .. grenadasNecesarias .. " grenades..."
+    
+    local char = player.Character
+    if char then
+        local humanoid = char:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            humanoid:UnequipTools()
+            task.wait(0.3)
+        end
+    end
+    
+    if not VAULT_ROBANDO then return false end
+    
+    local shop = workspace:FindFirstChild("Ignored") and workspace.Ignored:FindFirstChild("Shop")
+    if not shop then return false end
+    
+    local grenade = shop:FindFirstChild("[Grenade] - $788")
+    if not grenade then return false end
+
+    --  TELEPORT A POSICIÓN DE GRANADAS
+    local grenadePos = Vector3.new(108.824890, -34.650225, -267.508881)
+    activarVueloNuevo(CFrame.new(grenadePos + Vector3.new(0, 3, 0)))
+    task.wait(1)
+    
+    if not VAULT_ROBANDO then return false end
+    
+    --  INICIAR THREAD DE CÁMARA CONTINUO
+    local detenerCamara = nil
+    if ES_XENO and XENO_CAM_POSITIONS["GRENADE"] then
+        detenerCamara = forzarCamaraXeno("GRENADE")
+        task.wait(0.3)  --  DAR TIEMPO A XENO PARA ESTABILIZAR
+    end
+    
+    --  COMPRAR GRANADAS UNA POR UNA CON VERIFICACIÓN
+    local intentosTotales = 0
+    local maxIntentosTotales = cantidad * 5
+    
+    while grenadasActuales < cantidad and intentosTotales < maxIntentosTotales do
+        if not VAULT_ROBANDO then 
+            if detenerCamara then detenerCamara() end
+            return false 
+        end
+        
+        intentosTotales = intentosTotales + 1
+        local grenadasAntes = grenadasActuales
+        
+        -- Click en granada
+        for _, desc in ipairs(grenade:GetDescendants()) do
+            if desc:IsA("ClickDetector") and typeof(fireclickdetector) == "function" then
+                pcall(function() fireclickdetector(desc) end)
+                break
+            end
+        end
+        
+        --  ESPERAR UN POCO Y VERIFICAR SI SE COMPRÓ
+        task.wait(0.4)
+        
+        -- Contar granadas actuales
+        grenadasActuales = 0
+        backpack = player:FindFirstChild("Backpack")
+        if backpack then
+            for _, item in ipairs(backpack:GetChildren()) do
+                if item.Name == "[Grenade]" then
+                    grenadasActuales = grenadasActuales + 1
+                end
+            end
+        end
+        
+        if grenadasActuales > grenadasAntes then
+            Status.Text = "Grenades: " .. grenadasActuales .. "/" .. cantidad
+        end
+    end
+    
+    --  DETENER THREAD DE CÁMARA
+    if detenerCamara then detenerCamara() end
+    
+    Status.Text = "Got " .. grenadasActuales .. " grenades"
+    return grenadasActuales >= 3
+end
+
+local function lanzarGranadas(targetPosition, forzarCamara)
+    if Kamaik.AutoFarm.isStomping then return false end
+    if not VAULT_ROBANDO then return false end
+    
+    local backpack = player:WaitForChild("Backpack")
+    local char = player.Character or player.CharacterAdded:Wait()
+    if not char then return false end
+    
+    local humanoid = char:WaitForChild("Humanoid")
+    local root = char:WaitForChild("HumanoidRootPart")
+    local camera = workspace.CurrentCamera
+
+    -- Recolectar todas las granadas
+    local granadas = {}
+    for _, tool in ipairs(backpack:GetChildren()) do
+        if tool.Name == "[Grenade]" then
+            table.insert(granadas, tool)
+        end
+    end
+
+    if #granadas == 0 then
+        return false
+    end
+
+    -- CFrame mirando hacia el target
+    local lookAtTarget = CFrame.new(root.Position, targetPosition)
+    Kamaik.targettp = lookAtTarget
+    root.CFrame = lookAtTarget
+
+    --  SI FORZAR CÁMARA: Mantener cámara apuntando al target durante todo el proceso
+    local mantenerCamara = forzarCamara or false
+    local camaraThread = nil
+    
+    if mantenerCamara then
+        camaraThread = task.spawn(function()
+            while mantenerCamara do
+                -- Forzar cámara a mirar hacia el target
+                camera.CFrame = CFrame.new(root.Position + Vector3.new(0, 2, 0), targetPosition)
+                task.wait()
+            end
+        end)
+    end
+
+    -- LANZAR GRANADAS
+    for i, granada in ipairs(granadas) do
+        if Kamaik.AutoFarm.isStomping then 
+            mantenerCamara = false
+            return false 
+        end
+        if not VAULT_ROBANDO then 
+            mantenerCamara = false
+            return false 
+        end
+        
+        -- Forzar dirección antes de cada lanzamiento
+        Kamaik.targettp = lookAtTarget
+        root.CFrame = lookAtTarget
+        
+        --  SI FORZAR CÁMARA: También forzar aquí
+        if forzarCamara then
+            camera.CFrame = CFrame.new(root.Position + Vector3.new(0, 2, 0), targetPosition)
+        end
+        
+        -- Equipar granada
+        humanoid:EquipTool(granada)
+        task.wait(0.15)
+        
+        -- Forzar dirección de nuevo
+        root.CFrame = lookAtTarget
+        
+        --  FORZAR CÁMARA justo antes de lanzar
+        if forzarCamara then
+            camera.CFrame = CFrame.new(root.Position + Vector3.new(0, 2, 0), targetPosition)
+            task.wait(0.05)
+        end
+        
+        -- Quitar seguro + Lanzar
+        granada:Activate()
+        task.wait(0.05)
+        granada:Activate()
+        
+        -- Soltar inmediatamente
+        humanoid:UnequipTools()
+        task.wait(0.1)
+    end
+
+    --  DETENER THREAD DE CÁMARA
+    mantenerCamara = false
+
+    -- ESCAPAR INMEDIATAMENTE
+    task.wait(0.5)
+    teleportWithRandomFall()
+    
+    return true
+end
+
+local function robarVault()
+    if Kamaik.AutoFarm.isStomping then return false end
+    if VAULT_ROBANDO then return false end
+    VAULT_ROBANDO = true
+    Status.Text = "VAULT: Starting robbery..."
+    
+    VAULT_ROBANDO = true
+    Status.Text = "VAULT: Starting robbery..."
+    
+    -- Detener farm de ATMs
+    stopAutoShoot()
+    limpiarVuelo()
+    Kamaik.AutoFarm.lastTarget = nil
+    cajerosRotos = {}
+    FASE_ROMPIENDO = true
+    
+    local vaultsVivos = contarVaultsVivos()
+    local vaultsMeta = #vaultsVivos
+    
+    if vaultsMeta == 0 then
+        Status.Text = "VAULT: No vaults available"
+        VAULT_ROBANDO = false
+        return false
+    end
+    
+    Status.Text = "VAULT: " .. vaultsMeta .. " vaults detected!"
+    
+    -- FASE 1: DESTRUIR PUERTAS (solo si existen)
+    local function destruirPuerta(doorNum, doorPos, targetPos, forzarCamara)
+        if Kamaik.AutoFarm.isStomping then return false end
+        if not VAULT_ROBANDO then return false end
+        
+        -- Validar character antes de todo
+        local char = player.Character
+        if not char or not char:FindFirstChild("HumanoidRootPart") then
+            Status.Text = "VAULT: Character not ready for Door " .. doorNum
+            task.wait(2)
+            return false
+        end
+        
+        local door = (doorNum == 1) and buscarDoor1() or buscarDoor2()
+        if not door then
+            Status.Text = "VAULT: Door " .. doorNum .. " already destroyed"
+            return true
+        end
+        
+        Status.Text = "VAULT: Destroying Door " .. doorNum .. "..."
+        
+        if not comprarGranadas(5) then
+            Status.Text = "VAULT: Failed to buy grenades (Door " .. doorNum .. ")"
+            return false
+        end
+        
+        if not VAULT_ROBANDO then return false end
+        
+        activarVueloNuevo(doorPos)
+        task.wait(1)
+        
+        if not VAULT_ROBANDO then return false end
+        
+        -- Validar character DESPUÉS de volar
+        char = player.Character
+        if not char or not char:FindFirstChild("HumanoidRootPart") then
+            Status.Text = "VAULT: Lost character during flight!"
+            return false
+        end
+        
+        --  LANZAR GRANADAS (con o sin cámara forzada según el parámetro)
+        lanzarGranadas(targetPos, forzarCamara)
+        
+        return true
+    end
+
+    --  VERIFICAR DOOR 1 ANTES DE DESTRUIR (sin forzar cámara)
+    local door1 = buscarDoor1()
+    if door1 then
+        if not destruirPuerta(1, 
+            CFrame.new(-486.975830, 23.257372, -285.201691) * CFrame.Angles(math.rad(0), math.rad(-1.586005), math.rad(0)),
+            Vector3.new(-490.23773193359375, 25.7447566986084, -285.2948303222656),
+            false  --  Door1: NO forzar cámara
+        ) then
+            return false
+        end
+    else
+        Status.Text = "VAULT: Door 1 already destroyed - skipping"
+    end
+
+    --  VERIFICAR DOOR 2 ANTES DE DESTRUIR (CON CÁMARA FORZADA)
+    local door2 = buscarDoor2()
+    if door2 then
+        if not destruirPuerta(2,
+            CFrame.new(-618.385315, -25.431578, -273.712067) * CFrame.Angles(math.rad(0), math.rad(2.238426), math.rad(0)),
+            Vector3.new(-626.296, -20.589, -285.482),
+            true  --  Door2: SÍ forzar cámara
+        ) then
+            return false
+        end
+    else
+        Status.Text = "VAULT: Door 2 already destroyed - skipping"
+    end
+    
+    -- FASE 2: PREPARAR LMG
+    Status.Text = "VAULT: Doors destroyed! Preparing LMG..."
+    teleportWithRandomFall()
+    task.wait(2)
+
+    if Kamaik.AutoFarm.isStomping then return false end
+    if not VAULT_ROBANDO then return false end
+
+    armaActual = "[LMG]"
+    AUG_GASTADA = true
+
+    if not tieneTodasLasArmas() and not attemptGetArmas() then
+        Status.Text = "VAULT: Cannot get weapons"
+        return false
+    end
+
+    if not equiparArma("[LMG]") then
+        Status.Text = "VAULT: Cannot equip LMG"
+        return false
+    end
+
+    task.wait(0.3)
+    local balas = obtenerBalas("[LMG]")
+    if not balas or balas <= 10 then
+        recargar("[LMG]")
+        task.wait(2)
+        balas = obtenerBalas("[LMG]")
+        if not balas or balas <= 5 then
+            comprarAmmo()
+            task.wait(2)
+            recargar("[LMG]")
+            task.wait(2)
+        end
+    end
+    if Kamaik.AutoFarm.isStomping then return false end
+    -- FASE 3: ATACAR VAULTS
+    local vaultsMatados = 0
+    local vaultsYaMuertos = {}
+
+    while vaultsMatados < vaultsMeta do
+        if not VAULT_ROBANDO then break end
+        if Kamaik.AutoFarm.isStomping then 
+            stopAutoShoot()
+            limpiarVuelo()
+            break
+        end
+        local vaultsRestantes = contarVaultsVivos()
+        local vaultsRestantesCount = #vaultsRestantes
+        
+        if vaultsRestantesCount == 0 then
+            Status.Text = "VAULT: No more vaults alive!"
+            break
+        end
+        
+        local vaultsTotalesMuertos = vaultsMeta - vaultsRestantesCount
+        local vaultsRobadosPorOtros = vaultsTotalesMuertos - vaultsMatados
+        
+        if vaultsRobadosPorOtros > 0 then
+            Status.Text = "VAULT: " .. vaultsRobadosPorOtros .. " stolen by others! (Killed: " .. vaultsMatados .. "/" .. vaultsMeta .. ")"
+            
+            if getgenv().AutofarmSettings.VaultFarm.ForcedVault then
+                Status.Text = "VAULT: ForcedVault ON - Hopping..."
+                VAULT_ROBANDO = false
+                stopAutoShoot()
+                limpiarVuelo()
+                task.wait(1)
+                serverHop()
+                return false
+            else
+                Status.Text = "VAULT: ForcedVault OFF - Going to ATMs"
+                break
+            end
+        end
+        
+        local vault = nil
+        for _, obj in pairs(vaultsRestantes) do
+            if not vaultsYaMuertos[obj] then
+                vault = obj
+                break
+            end
+        end
+
+        if not vault then
+            Status.Text = "VAULT: All confirmed killed"
+            break
+        end
+        
+        --  NUEVO: Verificar que el vault AÚN EXISTE antes de atacar
+        if not vault.Parent or not vault:FindFirstChild("Humanoid") or vault.Humanoid.Health <= 0 then
+            Status.Text = "VAULT: Target already destroyed by others"
+            vaultsYaMuertos[vault] = true
+            
+            -- Recalcular vaults restantes
+            vaultsRestantes = contarVaultsVivos()
+            local vaultsRestantesCount = #vaultsRestantes
+            local vaultsTotalesMuertos = vaultsMeta - vaultsRestantesCount
+            local vaultsRobadosPorOtros = vaultsTotalesMuertos - vaultsMatados
+            
+            if vaultsRobadosPorOtros > 0 and getgenv().AutofarmSettings.VaultFarm.ForcedVault then
+                Status.Text = "VAULT: Target stolen! ForcedVault ON - Hopping..."
+                VAULT_ROBANDO = false
+                stopAutoShoot()
+                limpiarVuelo()
+                task.wait(1)
+                serverHop()
+                return false
+            end
+            
+            continue  -- Saltar a siguiente vault
+        end
+        
+        Status.Text = "VAULT: Attacking vault (" .. vaultsMatados .. "/" .. vaultsMeta .. ")"
+        
+        local vaultPos = vault.Head.Position
+        local posVuelo = Vector3.new(vaultPos.X, vaultPos.Y + 12.5, vaultPos.Z)
+        activarVueloNuevo(CFrame.new(posVuelo))
+        task.wait(0.5)
+        
+        if not VAULT_ROBANDO then break end
+        
+        local balasAntes = obtenerBalas("[LMG]")
+        if not balasAntes or balasAntes < 30 then
+            recargar("[LMG]")
+            task.wait(2)
+            balasAntes = obtenerBalas("[LMG]")
+            
+            if not balasAntes or balasAntes < 15 then
+                comprarAmmo()
+                task.wait(2)
+                equiparArma("[LMG]")
+                task.wait(0.3)
+                recargar("[LMG]")
+                task.wait(2)
+                
+                posVuelo = Vector3.new(vaultPos.X, vaultPos.Y + 12.5, vaultPos.Z)
+                activarVueloNuevo(CFrame.new(posVuelo))
+                task.wait(0.5)
+            end
+        end
+
+        if not VAULT_ROBANDO then break end
+
+        if buscarDoor1() or buscarDoor2() then
+            Status.Text = "VAULT: Doors respawned! Re-destroying..."
+            
+            if buscarDoor1() then
+                comprarGranadas(5)
+                activarVueloNuevo(CFrame.new(-486.975830, 23.257372, -285.201691) * CFrame.Angles(math.rad(0), math.rad(-1.586005), math.rad(0)))
+                task.wait(1)
+                lanzarGranadas(Vector3.new(-490.23773193359375, 25.7447566986084, -285.2948303222656), false)  -- Sin cámara
+            end
+            
+            if buscarDoor2() then
+                comprarGranadas(5)
+                activarVueloNuevo(CFrame.new(-619.558289, -31.068481, -284.152466) * CFrame.Angles(math.rad(0), math.rad(-2.346514), math.rad(0)))
+                task.wait(1)
+                lanzarGranadas(Vector3.new(-626.296, -20.589, -285.482), true)  -- CON cámara forzada
+            end
+            
+            teleportWithRandomFall()
+            task.wait(2)
+            
+            posVuelo = Vector3.new(vaultPos.X, vaultPos.Y + 12.5, vaultPos.Z)
+            activarVueloNuevo(CFrame.new(posVuelo))
+            task.wait(0.5)
+        end
+
+        armaActual = "[LMG]"
+        local char = player.Character
+        if char then
+            --  SOLO EQUIPAR SI NO LO TIENE YA
+            if not char:FindFirstChild("[LMG]") then
+                if not equiparArma("[LMG]") then
+                    Status.Text = "VAULT: Cannot equip LMG!"
+                    break
+                end
+                task.wait(0.3)
+            end
+        end
+        
+        local resultado = superDisparo(vault)
+        
+        if not VAULT_ROBANDO then 
+            stopAutoShoot()
+            break 
+        end
+        
+        local vaultMuerto = not vault or not vault.Parent or not vault:FindFirstChild("Humanoid") or vault.Humanoid.Health <= 0
+        
+        if resultado and vaultMuerto then
+            vaultsMatados = vaultsMatados + 1
+            vaultsYaMuertos[vault] = true
+            Status.Text = "VAULT destroyed! (" .. vaultsMatados .. "/" .. vaultsMeta .. ")"
+            
+            stopAutoShoot()
+            task.wait(0.1)
+            
+            --  VAULT SIEMPRE RECOGE INMEDIATAMENTE (ignorar PRIORITIZE_SHOOTING)
+            local posRecoger = Vector3.new(vault.Head.Position.X, vault.Head.Position.Y, vault.Head.Position.Z)
+            
+            -- Ir a recoger
+            activarVueloNuevo(CFrame.new(posRecoger))
+            task.wait(0.3)
+            
+            if not VAULT_ROBANDO then break end
+            
+            Status.Text = "VAULT: Collecting money..."
+            local intentos = 0
+            
+            while intentos < 20 do
+                if not VAULT_ROBANDO then break end
+                
+                --  FORZAR CÁMARA EN CADA INTENTO DE RECOGER
+                if ES_XENO and XENO_CAM_POSITIONS["VAULT_PICKUP"] then
+                    workspace.CurrentCamera.CFrame = XENO_CAM_POSITIONS["VAULT_PICKUP"]
+                    task.wait(0.05)
+                end
+                
+                if recogerDineroCerca(posRecoger) then 
+                    Status.Text = "VAULT money collected!"
+                    break 
+                end
+                
+                intentos = intentos + 1
+                task.wait(0.3)
+            end
+            
+            task.wait(0.5)
+            
+            --  PREPARAR ARMA PARA EL SIGUIENTE VAULT
+            Status.Text = "VAULT: Preparing weapon for next target..."
+            
+            local char = player.Character
+            if char then
+                -- Forzar equipar LMG
+                armaActual = "[LMG]"
+                
+                if not char:FindFirstChild("[LMG]") then
+                    local backpack = player:FindFirstChild("Backpack")
+                    local lmgTool = backpack and backpack:FindFirstChild("[LMG]")
+                    if lmgTool then
+                        lmgTool.Parent = char
+                        task.wait(0.3)
+                    end
+                end
+                
+                -- Verificar y recargar si es necesario
+                if char:FindFirstChild("[LMG]") then
+                    local balasActuales = obtenerBalas("[LMG]")
+                    if not balasActuales or balasActuales < 30 then
+                        Status.Text = "VAULT: Reloading LMG..."
+                        recargar("[LMG]")
+                        task.wait(2)
+                        
+                        -- Verificar si la recarga funcionó
+                        balasActuales = obtenerBalas("[LMG]")
+                        if not balasActuales or balasActuales < 15 then
+                            Status.Text = "VAULT: Need to buy LMG ammo..."
+                            comprarAmmo()
+                            task.wait(2)
+                            equiparArma("[LMG]")
+                            task.wait(0.3)
+                            recargar("[LMG]")
+                            task.wait(2)
+                        end
+                    end
+                else
+                    -- No tiene LMG, comprarlo
+                    Status.Text = "VAULT: Getting LMG..."
+                    if attemptGetArmas() then
+                        equiparArma("[LMG]")
+                        task.wait(0.3)
+                        comprarAmmo()
+                        task.wait(2)
+                        recargar("[LMG]")
+                        task.wait(2)
+                    end
+                end
+            end
+            
+            Status.Text = "VAULT: Ready for next target!"
+        else
+            Status.Text = "VAULT: Failed to kill - retrying..."
+            task.wait(1)
+        end
+    end
+
+    Status.Text = "VAULT: Finished! Killed: " .. vaultsMatados .. "/" .. vaultsMeta
+    if getgenv().AutofarmSettings.VaultFarm.ForcedVault then
+        if vaultsMatados < vaultsMeta then
+            Status.Text = "VAULT: Incomplete (" .. vaultsMatados .. "/" .. vaultsMeta .. ") - Hopping..."
+            VAULT_ROBANDO = false
+            stopAutoShoot()
+            limpiarVuelo()
+            task.wait(2)
+            serverHop()
+            return false
+        end
+    end
+    
+    -- LIMPIEZA COMPLETA
+    stopAutoShoot()
+    limpiarVuelo()
+    currentTarget = nil
+    Kamaik.AutoFarm.lastTarget = nil
+    
+    VAULT_COOLDOWN = true
+    VAULT_ULTIMO_TIEMPO = tick()
+    
+    teleportWithRandomFall()
+    task.wait(2)
+    
+    armaActual = "[AUG]"
+    AUG_GASTADA = false
+    
+    local char = player.Character
+    if char then
+        local humanoid = char:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            humanoid:UnequipTools()
+            task.wait(0.5)
+        end
+    end
+    
+    if equiparArma("[AUG]") then
+        task.wait(0.3)
+        local balasAUG = obtenerBalas("[AUG]")
+        if not balasAUG or balasAUG <= 10 then
+            recargar("[AUG]")
+            task.wait(2)
+            local nuevasBalas = obtenerBalas("[AUG]")
+            if not nuevasBalas or nuevasBalas <= 5 then
+                comprarAmmoAUG()
+                task.wait(2)
+                equiparArma("[AUG]")
+                task.wait(0.3)
+                recargar("[AUG]")
+                task.wait(2)
+            end
+        end
+    end
+    
+    VAULT_ROBANDO = false
+    FASE_ROMPIENDO = true
+    cajerosRotos = {}
+    Kamaik.AutoFarm.lastTarget = nil
+    Status.Text = "VAULT: Complete! Returning to ATMs..."
+    task.wait(2)
+    return true
+end
+
+-- BUCLE PRINCIPAL 
+task.spawn(function()
+    while not sistemaInicializado do
+        task.wait(1)
+    end
+    while true do
+        task.wait(0.1)
+        while BloquedKO do
+            task.wait(1)
+        end
+        --  RESETEAR COOLDOWN DESPUÉS DE 10 MINUTOS
+        if VAULT_COOLDOWN and (tick() - VAULT_ULTIMO_TIEMPO) >= VAULT_COOLDOWN_SEGUNDOS then
+            VAULT_COOLDOWN = false
+            Status.Text = "VAULT: Cooldown expired - checking again..."
+        end
+        --  PRIORIDAD 1: VERIFICAR VAULT (antes de todo)
+        if VAULT_SYSTEM_ENABLED and not jailProcessActive and not VAULT_ROBANDO and not VAULT_COOLDOWN then
+            local vaultsVivos = contarVaultsVivos()
+            if #vaultsVivos > 0 then
+                Status.Text = "VAULT DETECTED! Pausing ATM farming..."
+                
+                stopAutoShoot()
+                limpiarVuelo()
+                Kamaik.AutoFarm.lastTarget = nil
+                cajerosRotos = {}
+                FASE_ROMPIENDO = true
+                
+                robarVault()
+                continue
+            end
+        end
+
+        --  SI ESTÁ ROBANDO VAULT, PAUSAR BUCLE
+        if VAULT_ROBANDO then
+            Status.Text = "VAULT: Robbery in progress..."
+            task.wait(2)
+            continue
+        end
+
+        if jailProcessActive then
+            Status.Text = "Anti-Jail: Processing escape..."
+            task.wait(2)
+            continue
+        end
+        
+        if Kamaik.AutoFarm.lastStompTime then
+            local tiempoTranscurrido = tick() - Kamaik.AutoFarm.lastStompTime
+            local tiempoRestante = 10 - tiempoTranscurrido
+
+            if tiempoRestante > 0 then
+                Status.Text = "Respawned. Waiting " .. math.ceil(tiempoRestante) .. "s..."
+                task.wait(math.min(1, tiempoRestante))
+                continue
+            end
+            
+            Kamaik.AutoFarm.lastStompTime = nil
+        end
+
+        if FASE_ROMPIENDO then
+            local totalRotos = 0
+            for _ in pairs(cajerosRotos) do
+                totalRotos = totalRotos + 1
+            end
+            
+            Status.Text = "Breaking ATMs (" .. totalRotos .. ")"
+            
+            local target = getNearestCashier()
+            
+            if target and target:FindFirstChild("Head") and target:FindFirstChild("Humanoid") then
+                if target ~= Kamaik.AutoFarm.lastTarget then
+                    Kamaik.AutoFarm.lastTarget = target
+                    local posCajero = target.Head.Position
+                    
+                    local config = obtenerConfigCajero(posCajero)
+                    local posicionVuelo = Vector3.new(
+                        posCajero.X + config.offsetX,
+                        posCajero.Y + config.offsetY,  
+                        posCajero.Z + config.offsetZ   
+                    )
+                    
+                    --  USAR ÁNGULO DEL CONFIG
+                    if config.angulo and config.angulo > 0 then
+                        activarVueloNuevo(CFrame.new(posicionVuelo), config.angulo)
+                    else
+                        local headCFrame = target.Head.CFrame
+                        local x, y, z = headCFrame:ToEulerAnglesXYZ()
+                        activarVueloNuevo(CFrame.new(posicionVuelo) * CFrame.Angles(x, y, z))
+                    end
+                end
+                
+                local humanoid = target:FindFirstChild("Humanoid")
+                if humanoid then
+                    local char = player.Character
+                    if char then
+                        -- Determinar arma a usar
+                        local armaAUsar = armaActual or "[AUG]"
+                        if AUG_GASTADA then
+                            armaAUsar = "[LMG]"
+                            armaActual = "[LMG]"
+                        end
+
+                        local armaEquipada = char:FindFirstChild(armaAUsar)
+                        if not armaEquipada then
+                            Status.Text = "Equipping " .. armaAUsar .. " before shooting..."
+                            if not equiparArma(armaAUsar) then
+                                if attemptGetArmas() then
+                                    equiparArma(armaAUsar)
+                                else
+                                    Kamaik.AutoFarm.lastTarget = nil
+                                    task.wait(2)
+                                    continue
+                                end
+                            end
+                            task.wait(0.3)
+                        end
+                    end
+
+                    task.wait(0.3)
+                    
+                    Status.Text = "Shooting ATM"
+                    local detectadoDano = superDisparo(target)
+                    
+                    if not target or not target.Parent or not target:FindFirstChild("Humanoid") then
+                        Kamaik.AutoFarm.lastTarget = nil
+                        continue
+                    end
+                    
+                    local muerto = (target.Humanoid.Health <= 0)
+                    if not detectadoDano or not muerto then
+                        Kamaik.AutoFarm.lastTarget = nil
+                        continue
+                    end
+
+                    -- ========================================
+                    -- LÓGICA SEGÚN PRIORITIZE SHOOTING
+                    -- ========================================
+                    
+                    if PRIORITIZE_SHOOTING then
+                        --  MODO TRUE: Romper → Guardar → Recoger después (con intercalado de armas)
+                        local balasRestantes = obtenerBalas(armaActual)
+                        if balasRestantes and balasRestantes < 8 then
+                            Status.Text = armaActual .. " low ammo - switching..."
+                            
+                            task.spawn(function()
+                                recargar(armaActual)
+                            end)
+                            
+                            local otraArma = (armaActual == "[LMG]") and "[AUG]" or "[LMG]"
+                            if otraArma == "[AUG]" and AUG_GASTADA then
+                                otraArma = "[LMG]"
+                            end
+                            
+                            armaActual = otraArma
+                            equiparArma(otraArma)
+                            task.wait(0.1)
+                        end
+
+                        -- Guardar cajero (excepto ignorados)
+                        if not esCajeroIgnorado(target.Head.Position) then
+                            table.insert(cajerosRotos, {
+                                posicion = target.Head.Position,
+                                cajero = target
+                            })
+                        end
+                        
+                        if breakATMTime > 0 then
+                            Status.Text = "ATM broken! Quick teleport..."
+                            teleportWithRandomFall()
+                            task.wait(breakATMTime)
+                            Status.Text = "Resuming breaking..."
+                        end
+                        
+                    else
+                        --  MODO FALSE: Romper → Recoger inmediatamente
+                        Status.Text = "Collecting immediately..."
+                        
+                        --  SI BeforePickingg > 0, TELEPEAR ANTES DE RECOGER
+                        if BeforePickingg > 0 then
+                            Status.Text = "Money found! Teleporting..."
+                            teleportWithRandomFall()
+                            task.wait(BeforePickingg)
+                            
+                            -- Volver al cajero
+                            local config = obtenerConfigCajero(target.Head.Position)
+                            local posVuelo = Vector3.new(
+                                target.Head.Position.X + config.offsetX,
+                                target.Head.Position.Y + config.offsetY - 4,
+                                target.Head.Position.Z + config.offsetZ
+                            )
+                            
+                            if config.angulo and config.angulo > 0 then
+                                activarVueloNuevo(CFrame.new(posVuelo), config.angulo)
+                            else
+                                activarVueloNuevo(CFrame.new(posVuelo))
+                            end
+                            task.wait(0.3)
+                        end
+                        
+                        --  RECARGAR EN PARALELO (mantener arma equipada)
+                        local armaUsada = armaActual
+                        task.spawn(function()
+                            task.wait(0.3)
+                            recargar(armaUsada)
+                        end)
+                        
+                        --  RECOGER SIN DESEQUIPAR
+                        local recogio, cantidadRecogida = recogerDineroCerca(target.Head.Position)
+                        
+                        if recogio then
+                            Status.Text = "Collected! (" .. cantidadRecogida .. " drops)"
+                        end
+                        
+                        --  VERIFICAR BALAS Y CAMBIAR ARMA SI ES NECESARIO
+                        task.wait(0.3) -- Dar tiempo a que termine la recarga en paralelo
+                        
+                        local balasActuales = obtenerBalas(armaActual)
+                        if not balasActuales or balasActuales <= 0 then
+                            Status.Text = armaActual .. " still empty - switching..."
+                            
+                            -- Cambiar a la otra arma
+                            local otraArma = (armaActual == "[LMG]") and "[AUG]" or "[LMG]"
+                            if otraArma == "[AUG]" and AUG_GASTADA then
+                                otraArma = "[LMG]"
+                            end
+                            
+                            armaActual = otraArma
+                            
+                            if equiparArma(otraArma) then
+                                task.wait(0.3)
+                                local balasOtraArma = obtenerBalas(otraArma)
+                                
+                                if not balasOtraArma or balasOtraArma <= 0 then
+                                    -- La otra arma también está vacía, recargar primero
+                                    Status.Text = otraArma .. " also empty - reloading..."
+                                    recargar(otraArma)
+                                    task.wait(2.5)
+                                    
+                                    balasOtraArma = obtenerBalas(otraArma)
+                                    if not balasOtraArma or balasOtraArma <= 0 then
+                                        -- Después de recargar sigue vacía, COMPRAR MUNICIÓN
+                                        Status.Text = "Need to buy " .. otraArma .. " ammo..."
+                                        
+                                        if otraArma == "[LMG]" then
+                                            comprarAmmo()
+                                            task.wait(3)
+                                            equiparArma("[LMG]")
+                                            task.wait(0.3)
+                                            recargar("[LMG]")
+                                            task.wait(2)
+                                        else
+                                            comprarAmmoAUG()
+                                            task.wait(3)
+                                            equiparArma("[AUG]")
+                                            task.wait(0.3)
+                                            recargar("[AUG]")
+                                            task.wait(2)
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                        
+                        if breakATMTime > 0 then
+                            teleportWithRandomFall()
+                            task.wait(breakATMTime)
+                        end
+                    end
+                    
+                    Kamaik.AutoFarm.lastTarget = nil
+                end
+            else
+                noCashierTimer += 0.1
+                if noCashierTimer >= 5 then
+                    if PRIORITIZE_SHOOTING then
+                        local totalRotos = 0
+                        for _ in pairs(cajerosRotos) do
+                            totalRotos = totalRotos + 1
+                        end
+                        
+                        if totalRotos > 0 then
+                            Status.Text = "All ATMs broken! Collecting..."
+                            FASE_ROMPIENDO = false
+                        else
+                            teleportWithRandomFall()
+                        end
+                    else
+                        --  NUEVA LÓGICA: Recargar ambas armas cuando no hay cajeros
+                        Status.Text = "No ATMs - Reloading weapons..."
+                        
+                        local char = player.Character
+                        if char then
+                            -- Resetear flags
+                            AUG_GASTADA = false
+                            armaActual = "[AUG]"
+                            
+                            local necesitaComprarAUG = false
+                            local necesitaComprarLMG = false
+                            
+                            -- Verificar y recargar AUG
+                            if equiparArma("[AUG]") then
+                                task.wait(0.3)
+                                local balasAUG = obtenerBalas("[AUG]")
+                                if not balasAUG or balasAUG <= 10 then
+                                    recargar("[AUG]")
+                                    task.wait(2.5)
+                                    
+                                    balasAUG = obtenerBalas("[AUG]")
+                                    if not balasAUG or balasAUG <= 5 then
+                                        necesitaComprarAUG = true
+                                    end
+                                end
+                            end
+                            
+                            -- Verificar y recargar LMG
+                            if equiparArma("[LMG]") then
+                                task.wait(0.3)
+                                local balasLMG = obtenerBalas("[LMG]")
+                                if not balasLMG or balasLMG <= 20 then
+                                    recargar("[LMG]")
+                                    task.wait(2.5)
+                                    
+                                    balasLMG = obtenerBalas("[LMG]")
+                                    if not balasLMG or balasLMG <= 10 then
+                                        necesitaComprarLMG = true
+                                    end
+                                end
+                            end
+                            
+                            -- Comprar munición si es necesario
+                            if necesitaComprarAUG then
+                                Status.Text = "Buying AUG ammo..."
+                                comprarAmmoAUG()
+                                task.wait(2)
+                                equiparArma("[AUG]")
+                                task.wait(0.3)
+                                recargar("[AUG]")
+                                task.wait(2)
+                            end
+                            
+                            if necesitaComprarLMG then
+                                Status.Text = "Buying LMG ammo..."
+                                comprarAmmo()
+                                task.wait(2)
+                                equiparArma("[LMG]")
+                                task.wait(0.3)
+                                recargar("[LMG]")
+                                task.wait(2)
+                            end
+                            
+                            Status.Text = "Weapons ready!"
+                            armaActual = "[AUG]"
+                        end
+                        
+                        teleportWithRandomFall()
+                        task.wait(2)
+                    end
+                    noCashierTimer = 0
+                end
+            end
+        else
+            -- ========================================
+            -- FASE DE RECOLECCIÓN (solo para PrioritizeShooting = true)
+            -- ========================================
+            
+            if #cajerosRotos == 0 then
+                FASE_ROMPIENDO = true
+                continue
+            end
+            
+            Status.Text = "Preparing to collect money..."
+            
+            local char = player.Character
+            if char then
+                -- Desequipar armas antes de recoger
+                local humanoid = char:FindFirstChildOfClass("Humanoid")
+                if humanoid then
+                    humanoid:UnequipTools()
+                end
+            end
+            
+            -- BUCLE DE COLECCIÓN
+            local i = 1
+            while i <= #cajerosRotos do
+                local data = cajerosRotos[i]
+                Status.Text = "Collecting (" .. i .. "/" .. #cajerosRotos .. ")"
+                
+                local config = obtenerConfigCajero(data.posicion)
+                local posVuelo = Vector3.new(
+                    data.posicion.X + config.offsetX,
+                    data.posicion.Y + config.offsetY - 4,
+                    data.posicion.Z + config.offsetZ
+                )
+
+                if config.angulo and config.angulo > 0 then
+                    activarVueloNuevo(CFrame.new(posVuelo), config.angulo)
+                else
+                    activarVueloNuevo(CFrame.new(posVuelo))
+                end
+                task.wait(0.3)
+                
+                activarVueloNuevo(CFrame.new(posVuelo))
+                task.wait(0.3)
+                
+                -- Verificar si hay dinero
+                local dropFolder = Workspace:WaitForChild("Ignored"):WaitForChild("Drop")
+                local hayDinero = false
+                
+                for _, drop in ipairs(dropFolder:GetChildren()) do
+                    if drop:IsA("Part") and drop.Name:find("Money") and (drop.Position - data.posicion).Magnitude <= 35 then
+                        hayDinero = true
+                        break
+                    end
+                end
+                
+                if not hayDinero then
+                    Status.Text = "No money at ATM " .. i .. ", skipping..."
+                    table.remove(cajerosRotos, i)
+                    teleportWithRandomFall()
+                    task.wait(0.5)
+                    continue
+                end
+                
+                if BeforePickingg > 0 then
+                    Status.Text = "Money found! Teleporting..."
+                    teleportWithRandomFall()
+                    task.wait(BeforePickingg)
+                end
+                
+                Status.Text = "Collecting (" .. i .. "/" .. #cajerosRotos .. ")"
+                if config.angulo and config.angulo > 0 then
+                    activarVueloNuevo(CFrame.new(posVuelo), config.angulo)
+                else
+                    activarVueloNuevo(CFrame.new(posVuelo))
+                end
+                task.wait(0.2)
+                
+                -- Recoger dinero (pasar posición del cajero para cajeros especiales)
+                local recogio, cantidadRecogida = recogerDineroCerca(data.posicion)
+                
+                if recogio then
+                    Status.Text = "Collected " .. cantidadRecogida .. " drops at ATM " .. i
+                end
+                
+                Status.Text = "Waiting before next ATM..."
+                teleportWithRandomFall()
+                task.wait(waitTime)
+                
+                i += 1
+            end
+            
+            --  DESPUÉS DE RECOGER TODO: Comprar munición si es necesario
+            Status.Text = "Collection complete! Checking weapons..."
+
+            local char = player.Character
+            if char then
+                AUG_GASTADA = false
+                armaActual = "[AUG]"
+                
+                local necesitaComprarAUG = false
+                local necesitaComprarLMG = false
+                
+                -- Verificar AUG
+                if equiparArma("[AUG]") then
+                    task.wait(0.3)
+                    recargar("[AUG]")
+                    task.wait(2.5)
+                    
+                    local balasDespuesAUG = obtenerBalas("[AUG]") or 0
+                    if balasDespuesAUG <= 5 then
+                        necesitaComprarAUG = true
+                    end
+                end
+                
+                -- Verificar LMG
+                if equiparArma("[LMG]") then
+                    task.wait(0.3)
+                    recargar("[LMG]")
+                    task.wait(2.5)
+                    
+                    local balasDespuesLMG = obtenerBalas("[LMG]") or 0
+                    if balasDespuesLMG <= 10 then
+                        necesitaComprarLMG = true
+                    end
+                end
+                
+                -- Comprar munición si es necesario
+                if necesitaComprarAUG then
+                    comprarAmmoAUG()
+                    task.wait(2)
+                    equiparArma("[AUG]")
+                    task.wait(0.3)
+                    recargar("[AUG]")
+                    task.wait(2)
+                end
+                
+                if necesitaComprarLMG then
+                    comprarAmmo()
+                    task.wait(2)
+                    equiparArma("[LMG]")
+                    task.wait(0.3)
+                    recargar("[LMG]")
+                    task.wait(2)
+                end
+            end
+            
+            Status.Text = "Ready to break ATMs again!"
+            cajerosRotos = {}
+            FASE_ROMPIENDO = true
+            task.wait(2)
+        end
+    end
+end)
+
+
+--============= SISTEMA DE OPTIMIZACIÓN =============
+local IGNORED = workspace:WaitForChild("Ignored")
+task.spawn(function()
+    --  ESPERAR A QUE TERMINE DE COMPRAR ARMAS
+    while COMPRANDO_ARMAS do
+        task.wait(1)
+    end
+    
+    if not VAULT_SYSTEM_ENABLED then
+        local Lighting = game:GetService("Lighting")
+        local keepInWorkspace = {"Ignored", "Players", "Camera", "Terrain", "Cashiers", player.Name, "Core"}
+        local keepInIgnored = {"Drop", "Shop"}
+
+        -- Limpiar workspace (excepto elementos críticos)
+        for _, obj in ipairs(workspace:GetChildren()) do
+            if not table.find(keepInWorkspace, obj.Name) and obj.Name ~= player.Name then
+                pcall(function() obj:Destroy() end)
+            end
+        end
+
+        -- Limpiar Ignored (excepto Drop y Shop)
+        for _, obj in ipairs(IGNORED:GetChildren()) do
+            if not table.find(keepInIgnored, obj.Name) and obj.Name ~= player.Name then
+                pcall(function() obj:Destroy() end)
+            end
+        end
+
+        --  EVENTO PARA NUEVOS ITEMS (con protección)
+        player.Backpack.ChildAdded:Connect(function(child)
+            if COMPRANDO_ARMAS then return end
+            
+            task.wait(0.1)
+            if child.Name ~= "[LMG]" 
+            and child.Name ~= "[AUG]" 
+            and child.Name ~= "[Grenade]"
+            and child.Name ~= "[Key]"
+            and not child.Name:find("LMG") 
+            and not child.Name:find("AUG")
+            and not child.Name:find("Grenade")
+            and not child.Name:find("Key")
+            and not child.Name:find("Ammo") then
+                pcall(function() child:Destroy() end)
+            end
+        end)
+
+        -- Limpiar items existentes en Backpack
+        for _, item in ipairs(player.Backpack:GetChildren()) do
+            if item.Name ~= "[LMG]" 
+            and item.Name ~= "[AUG]" 
+            and item.Name ~= "[Grenade]"
+            and item.Name ~= "[Key]"
+            and not item.Name:find("LMG") 
+            and not item.Name:find("AUG")
+            and not item.Name:find("Grenade")
+            and not item.Name:find("Key")
+            and not item.Name:find("Ammo") then
+                pcall(function() item:Destroy() end)
+            end
+        end
+
+        -- Optimizar efectos de iluminación
+        local function clearLightingEffects()
+            for _, className in ipairs({"Sky", "Atmosphere", "Clouds"}) do
+                local obj = Lighting:FindFirstChildOfClass(className)
+                if obj then obj:Destroy() end
+            end
+
+            Lighting.Ambient = Color3.new(1, 1, 1)
+            Lighting.OutdoorAmbient = Color3.new(1, 1, 1)
+            Lighting.Brightness = 0
+            Lighting.ExposureCompensation = -100
+
+            local emptySky = Instance.new("Sky")
+            for _, face in ipairs({"Bk", "Dn", "Ft", "Lf", "Rt", "Up"}) do
+                emptySky["Skybox" .. face] = "rbxassetid://1"
+            end
+            emptySky.Parent = Lighting
+        end
+
+        clearLightingEffects()
+    end
+end)
+
+
+-- Sistema de cash invisible (IMPORTANTE: debe estar DESPUÉS de clearLightingEffects)
+local hideCash = true
+
+local function processCashPart(part)
+    if not part:IsA("Part") then return end
+
+    for _, child in ipairs(part:GetChildren()) do
+        if child:IsA("Decal") then
+            child:Destroy()
+        elseif child:IsA("BillboardGui") then
+            child.Enabled = not hideCash
+        end
+    end
+
+    part.Transparency = hideCash and 1 or 0
+end
+
+-- Procesar drops existentes
+for _, drop in ipairs(IGNORED.Drop:GetChildren()) do
+    processCashPart(drop)
+end
+
+-- Procesar nuevos drops
+IGNORED.Drop.ChildAdded:Connect(function(child)
+    task.wait(0.3)
+    processCashPart(child)
+end)
+
+task.spawn(function()
+    task.wait(6)
+    if setfpscap then
+        setfpscap(getgenv().AutofarmSettings["Config"]["Fps"])
+    end
+end)
+
+task.spawn(function()
+    local stuckTimer = 0
+    
+    while true do
+        task.wait(1)
+        
+        if Status.Text == "Respawned successfully" or Status.Text == "Resuming farm..." or Status.Text == "Shooting ATM" then
+            stuckTimer = stuckTimer + 1
+            
+            if stuckTimer >= 50 then
+                if not Kamaik.yaProcesadoKO then return end
+                if not getgenv().AutofarmSettings.Serverhop.Toggle then
+                    Status.Text = "Bug detected - Resetting character..."
+                    if player.Character and player.Character:FindFirstChild("Humanoid") then
+                        player.Character.Humanoid.Health = 0
+                    end
+                    stuckTimer = 0
+                else
+                    Status.Text = "Server-Hop, bug detect"
+                    serverHop()
+                    break
+                end
+            end
+        else
+            stuckTimer = 0
+        end
+    end
+end)
